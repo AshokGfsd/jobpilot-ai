@@ -1,0 +1,16 @@
+**
+!backend/
+!backend/requirements.lock
+!backend/app/
+!backend/app/**/*.py
+!backend/templates/
+!backend/templates/**
+!backend/alembic.ini
+!backend/migrations/
+!backend/migrations/**
+!backend/tests/
+!backend/tests/**/*.py
+!mcp_servers/
+!mcp_servers/**/*.py
+**/__pycache__
+**/*.pyc

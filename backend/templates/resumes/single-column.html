@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Professional resume</title>
+<style>
+@page { size: A4; margin: 17mm 19mm; }
+body { font: {{ size }}pt/1.35 sans-serif; color: #151d25; overflow-wrap: anywhere; }
+h2 { font-size: 11.5pt; color: #173c49; border-bottom: .5pt solid #b7c1c6; margin: 9pt 0 3pt; break-after: avoid; }
+p { margin: 0 0 2pt; white-space: pre-wrap; }
+</style><body>{% for line in lines %}{% if line in headings %}<h2>{{ line }}</h2>{% else %}<p>{{ line }}</p>{% endif %}{% endfor %}</body></html>

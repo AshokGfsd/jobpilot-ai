@@ -1,0 +1,10 @@
+Dear hiring team,
+
+I am applying for the {{ role }} position{% if company %} at {{ company }}{% endif %}.
+{% if items %}
+My relevant background includes the following.
+{% for item in items %}• {{ item }}
+{% endfor %}{% endif %}
+I would welcome the opportunity to discuss how this experience fits the role.
+
+{{ name }}

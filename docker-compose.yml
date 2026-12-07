@@ -1,0 +1,134 @@
+name: jobpilot
+x-api-image: &api-image
+  image: jobpilot-backend:local
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+x-service: &service
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+x-data-env: &data-env
+  DATABASE_URL: postgresql+psycopg://jobpilot:${POSTGRES_PASSWORD:?Generate .env first}@postgres:5432/jobpilot
+  OLLAMA_BASE_URL: http://ollama:11434
+  OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+  OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-bge-m3}
+  OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}
+  OLLAMA_CONCURRENCY: ${OLLAMA_CONCURRENCY:-2}
+  MCP_URL: http://mcp-server:8001/mcp
+  MCP_TOKEN: ${MCP_TOKEN:?Generate .env first}
+  REDIS_URL: redis://redis:6379/0
+
+services:
+  postgres:
+    <<: *service
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: jobpilot
+      POSTGRES_DB: jobpilot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate .env first}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U jobpilot -d jobpilot"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+  redis:
+    <<: *service
+    image: redis:7-alpine
+    command: ["redis-server","--appendonly","yes"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  ollama:
+    <<: *service
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_CONCURRENCY:-2}
+    volumes: [models:/root/.ollama]
+    healthcheck:
+      test: ["CMD","ollama","list"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+  migrate:
+    <<: *api-image
+    environment:
+      DATABASE_URL: postgresql+psycopg://jobpilot:${POSTGRES_PASSWORD}@postgres:5432/jobpilot
+    command: ["alembic","upgrade","head"]
+    depends_on:
+      postgres: {condition: service_healthy}
+  mcp-server:
+    <<: [*service, *api-image]
+    environment:
+      MCP_TOKEN: ${MCP_TOKEN}
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+    command: ["uvicorn","mcp_servers.server:app","--host","0.0.0.0","--port","8001","--no-access-log"]
+    healthcheck:
+      test: ["CMD","python","-c","import socket; socket.create_connection(('localhost',8001),2).close()"]
+      interval: 15s
+      timeout: 4s
+      retries: 10
+  backend:
+    <<: [*service, *api-image]
+    environment:
+      <<: *data-env
+      JWT_SECRET: ${JWT_SECRET:?Generate .env first}
+      JOBPILOT_PASSWORD: ${JOBPILOT_PASSWORD:?Generate .env first}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/health',timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  celery-worker:
+    <<: [*service, *api-image]
+    environment: *data-env
+    command: ["celery","-A","app.worker:celery","worker","-l","INFO","--concurrency=1"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+  celery-beat:
+    <<: [*service, *api-image]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    command: ["celery","-A","app.worker:celery","beat","-l","INFO","-s","/tmp/beat-schedule"]
+    depends_on:
+      redis: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+  frontend:
+    <<: *service
+    build: ./frontend
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://localhost:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+  caddy:
+    <<: *service
+    image: caddy:2-alpine
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "${PUBLIC_BIND:-127.0.0.1}:${HTTP_PORT:-8080}:80"
+      - "${PUBLIC_BIND:-127.0.0.1}:${HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./infrastructure/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on:
+      backend: {condition: service_healthy}
+      frontend: {condition: service_healthy}
+
+volumes:
+  pgdata:
+  redisdata:
+  models:
+  caddydata:
+  caddyconfig:
