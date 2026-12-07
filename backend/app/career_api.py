@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from . import intelligence
 from .auth import current_user
 from .db import get_db
+from .evidence import SECTIONS, profile_evidence
 from .models import (Application, AuditLog, InterviewAnswer, Job, JobMatch, Notification, ProfileDocument,
                      ProfileVersion, Resume, Setting, User)
 from .schemas import Erase, Input, JobInput, ProfileInput, RawEmail, ResumeInput, ResumeUpdate
@@ -152,18 +153,30 @@ def edit_resume(resume_id: int, body: ResumeUpdate, user: User = user_dep, db: S
     result = intelligence.validate_resume(profile.data, text)
     if not result["valid"]:
         raise HTTPException(422, detail=result)
-    if body.text is not None:
+    if body.text is not None and body.text != row.data["text"]:
         # Rebuild displayed sections and evidence from the edited lines.
         sections = []
-        headings = {s["heading"] for s in row.data["sections"]}
+        headings = set(SECTIONS)
         for line in text.splitlines():
-            if line in headings:
-                sections.append({"heading": line, "lines": []})
-            elif line.strip() and sections:
-                sections[-1]["lines"].append(line.strip())
-        remaining = set(text.splitlines())
+            stripped = line.strip()
+            if stripped in headings:
+                sections.append({"heading": stripped, "lines": []})
+            elif stripped and sections:
+                sections[-1]["lines"].append(stripped)
+        by_pair = {}
+        for item in profile_evidence(profile.data):
+            by_pair.setdefault((item["section"], item["text"]), item)
+        evidence = []
+        seen_pairs = set()
+        for sec in sections:
+            heading = sec["heading"]
+            for line in sec["lines"]:
+                pair = (heading, line)
+                if pair not in seen_pairs and pair in by_pair:
+                    seen_pairs.add(pair)
+                    evidence.append(by_pair[pair])
         row.data = {**row.data, "text": text, "sections": sections,
-                    "evidence": [e for e in row.data["evidence"] if e["text"] in remaining],
+                    "evidence": evidence,
                     "validation": result, "keyword_coverage": None}
         row.approved = False
     if body.approved is not None:
@@ -204,6 +217,13 @@ class SettingsPatch(Input):
     application_mode: Literal["manual", "approval", "automatic"] | None = None
     language: Literal["en", "ta"] | None = None
 
+    @field_validator("ollama_model", "ollama_embedding_model")
+    @classmethod
+    def local_model_only(cls, value):
+        if value is not None and value.casefold().endswith(("-cloud", ":cloud")):
+            raise ValueError("Choose a locally installed model")
+        return value
+
     @field_validator("scoring_weights")
     @classmethod
     def check_weights(cls, value):
@@ -211,6 +231,17 @@ class SettingsPatch(Input):
                                   or sum(value.values()) != 100):
             raise ValueError("Supply all seven weights totaling 100")
         return value
+
+
+@router.get("/models")
+def models(user: User = user_dep, db: Session = db_dep):
+    available = intelligence.available_models()
+    settings = settings_for(db, user.id)
+    return {
+        "models": available,
+        "ollama_model": settings["ollama_model"],
+        "ollama_embedding_model": settings["ollama_embedding_model"],
+    }
 
 
 @router.get("/settings")

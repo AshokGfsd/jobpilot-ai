@@ -1,0 +1,24 @@
+{
+  "jobs": [
+    {
+      "id": 1001,
+      "title": "Senior Python Backend Engineer",
+      "companyName": "Northstar Demo Labs",
+      "absolute_url": "https://boards.greenhouse.io/northstar-demo/jobs/1001",
+      "location": {
+        "name": "Bengaluru, India (Remote)"
+      },
+      "content": "<p>Build resilient <strong>Python</strong>, <strong>FastAPI</strong>, and <strong>PostgreSQL</strong> services with Celery workers and Docker.</p>"
+    },
+    {
+      "id": 1002,
+      "title": "Full-Stack TypeScript Engineer",
+      "companyName": "Northstar Demo Labs",
+      "absolute_url": "https://boards.greenhouse.io/northstar-demo/jobs/1002",
+      "location": {
+        "name": "Remote"
+      },
+      "content": "<p>Develop Next.js dashboards, TypeScript API clients, and SQL analytics views.</p>"
+    }
+  ]
+}

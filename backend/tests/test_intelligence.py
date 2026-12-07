@@ -154,3 +154,84 @@ def test_archive_with_active_content_is_rejected():
 def test_invalid_uploads(filename, contents):
     with pytest.raises(ValueError):
         ai.parse_resume(filename, contents)
+
+
+def test_match_prefers_top_level_preferences_and_sample_profile():
+    import json
+    from pathlib import Path
+    from app.schemas import ProfileInput
+
+    profile = {
+        **PROFILE,
+        "preferred_roles": ["Platform Engineer"],
+        "preferred_locations": ["Chennai"],
+        "work_mode": ["Onsite"],
+        "expected_salary": 100000,
+        "salary_currency": "USD",
+        "preferences": {
+            "preferred_roles": ["Developer"],
+            "preferred_locations": ["Remote"],
+            "work_mode": ["Remote"],
+            "expected_salary": 200000,
+            "salary_currency": "EUR",
+        },
+    }
+    job = {
+        **JOB,
+        "title": "Platform Engineer",
+        "location": "Chennai",
+        "work_mode": "Onsite",
+        "salary_max": 120000,
+        "salary_currency": "USD",
+    }
+    res = ai.match_job(profile, job, {"use_models": False})
+    assert res["components"]["role"]["score"] == 100
+    assert res["components"]["location"]["score"] == 100
+    assert res["components"]["salary"]["score"] == 100
+
+    # Explicit empty / zero top-level preference values must not fall back to stale preferences.
+    cleared = {**profile, "preferred_roles": [], "expected_salary": 0}
+    cleared_res = ai.match_job(cleared, {**job, "salary_max": 50000}, {"use_models": False})
+    assert cleared_res["components"]["salary"]["score"] == 100
+    assert cleared_res["components"]["role"]["score"] == 0
+
+    # Legacy profile with only nested preferences still works.
+    legacy = {**PROFILE, "preferences": {"preferred_roles": ["Developer"], "preferred_locations": ["Remote"],
+                                        "work_mode": ["Remote"], "expected_salary": 100, "salary_currency": "USD"}}
+    legacy_res = ai.match_job(legacy, {**JOB, "location": "Remote", "work_mode": "Remote",
+                                       "salary_max": 120, "salary_currency": "USD"}, {"use_models": False})
+    assert legacy_res["components"]["role"]["score"] == 100
+    assert legacy_res["components"]["location"]["score"] == 100
+    assert legacy_res["components"]["salary"]["score"] == 100
+
+    # Demo fixtures align with UI top-level preferences.
+    root = next(p for p in Path(__file__).resolve().parents if (p / "demo").is_dir())
+    sample_profile = json.loads((root / "demo" / "sample_profile.json").read_text(encoding="utf-8"))
+    sample_job = json.loads((root / "demo" / "sample_job.json").read_text(encoding="utf-8"))
+    validated = ProfileInput(**sample_profile)
+    assert "preferences" not in validated.data
+    for key in ("preferred_roles", "preferred_locations", "work_mode", "expected_salary", "salary_currency"):
+        assert key in validated.data
+    merged_job = {**sample_job, **sample_job.get("details", {})}
+    demo_match = ai.match_job(validated.data, merged_job, {"use_models": False})
+    assert demo_match["components"]["role"]["score"] is not None
+    assert demo_match["components"]["location"]["score"] == 100
+    assert demo_match["components"]["salary"]["score"] == 100
+
+
+def test_match_catches_value_error_from_model_calls(monkeypatch):
+    result = ai.match_job(
+        PROFILE,
+        {**JOB, "skills": []},
+        {"use_models": True, "ollama_model": "qwen3:8b-cloud", "ollama_embedding_model": "bge-m3:cloud"},
+    )
+    assert result["warnings"] == ["Choose a locally installed model"]
+    assert "Python" in result["matched_skills"]
+
+    def bad_value(*_args):
+        raise ValueError("unexpected model value failure")
+
+    monkeypatch.setattr(matching, "structured", bad_value)
+    monkeypatch.setattr(matching, "embed_texts", bad_value)
+    patched = ai.match_job(PROFILE, {**JOB, "skills": []}, {"use_models": True})
+    assert patched["warnings"] == ["unexpected model value failure"]

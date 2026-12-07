@@ -12,5 +12,7 @@
 !backend/tests/**/*.py
 !mcp_servers/
 !mcp_servers/**/*.py
+!demo/
+!demo/**
 **/__pycache__
 **/*.pyc

@@ -9,6 +9,7 @@ from .auth import current_user
 from .db import get_db
 from .operations import AutomationRule, AutomationRun, utcnow
 from .providers import FEEDS
+from .resume import TEMPLATES
 
 router = APIRouter()
 WORK = ("discovery", "matching", "resumes", "interviews", "applications")
@@ -45,6 +46,13 @@ class Rules(BaseModel):
             ZoneInfo(value)
         except (ZoneInfoNotFoundError, ValueError):
             raise ValueError("Choose an IANA timezone")
+        return value
+
+    @field_validator("resume_template")
+    @classmethod
+    def valid_template(cls, value):
+        if value not in TEMPLATES:
+            raise ValueError("Select a supported resume template")
         return value
 
     @model_validator(mode="after")
@@ -121,6 +129,8 @@ def control(action: str, user=Depends(current_user), db=Depends(get_db)):
         rule.state = {"start":"running","pause":"paused","stop":"stopped","emergency-stop":"emergency-stop"}[action]
         if action == "start":
             rule.next_run = utcnow()
+        else:
+            rule.next_run = None
         if action in ("stop","emergency-stop"):
             db.execute(update(AutomationRun).where(AutomationRun.user_id == user.id,
                 AutomationRun.status.in_(["queued","running"])).values(status="cancelled", updated_at=utcnow()))
@@ -129,7 +139,7 @@ def control(action: str, user=Depends(current_user), db=Depends(get_db)):
     if action not in WORK:
         raise HTTPException(404, "Unknown action")
     if rule.state in ("paused","emergency-stop"):
-        raise HTTPException(409, "Start automation before requesting a run")
+        raise HTTPException(409, "Resume or start automation before requesting a run")
     run = queue(db, user.id, action)
     db.commit()
     return {"id": run.id, "status": run.status}

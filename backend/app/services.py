@@ -16,7 +16,7 @@ DEFAULT_WEIGHTS = dict(skills=35, experience=20, role=15, projects=10, location=
 def settings_for(db, user_id):
     defaults = {"ollama_model": os.getenv("OLLAMA_MODEL", "qwen3:8b"),
                 "ollama_embedding_model": os.getenv("OLLAMA_EMBEDDING_MODEL", "bge-m3"),
-                "scoring_weights": DEFAULT_WEIGHTS, "minimum_score": 85, "daily_limit": 5,
+                "scoring_weights": DEFAULT_WEIGHTS, "use_models": True, "minimum_score": 85, "daily_limit": 5,
                 "application_mode": "approval", "language": "en"}
     record = db.scalar(select(Setting).where(Setting.user_id == user_id))
     return {**defaults, **(record.data if record else {})}

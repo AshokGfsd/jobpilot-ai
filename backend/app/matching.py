@@ -66,7 +66,7 @@ def match_job(profile, job, settings=None):
                         "short quotations. Each must occur verbatim in the supplied description.", {"job": description[:6000]}, settings)
                 needed += [s for s in identified.skill_phrases if 0 < len(s.strip()) <= 45 and mentions(description, s)]
                 signals.append("Structured skill extraction")
-            except IntelligenceUnavailable as exc:
+            except (IntelligenceUnavailable, ValueError) as exc:
                 warnings.append(str(exc))
     needed = list({normalized(s): s for s in reversed(needed)}.values())[::-1]
     actual_terms = {normalized(s) for s in actual}
@@ -78,8 +78,10 @@ def match_job(profile, job, settings=None):
     prefs = profile.get("preferences") or {}
     if not isinstance(prefs, dict):
         prefs = {}
+    def pref(key):
+        return profile[key] if key in profile and profile[key] is not None else prefs.get(key)
     target = clean(job.get("title"))
-    preferred = labels(prefs.get("preferred_roles") or profile.get("preferred_roles"))
+    preferred = labels(pref("preferred_roles"))
     experience = [r["text"] for r in rows if r["section"] == "Experience"]
     targets = preferred or experience
     if target and targets:
@@ -99,7 +101,7 @@ def match_job(profile, job, settings=None):
             else:
                 components["role"] = (components["role"] + similarity) / 2
             signals.append("Semantic role similarity")
-        except IntelligenceUnavailable as exc:
+        except (IntelligenceUnavailable, ValueError) as exc:
             warnings.append(str(exc))
     required = numeric(job.get("min_experience_years"))
     if required is None:
@@ -108,8 +110,8 @@ def match_job(profile, job, settings=None):
     available = numeric(profile.get("experience_years"))
     if required is not None and available is not None:
         components["experience"] = min(1, available/required) if required else 1
-    locations = labels(prefs.get("preferred_locations") or profile.get("preferred_locations"))
-    mode = labels(prefs.get("work_mode") or profile.get("work_mode"))
+    locations = labels(pref("preferred_locations"))
+    mode = labels(pref("work_mode"))
     location_signals = []
     for expected, value in ((locations, job.get("location")), (mode, job.get("work_mode"))):
         if expected and clean(value):
@@ -120,9 +122,9 @@ def match_job(profile, job, settings=None):
     quals = labels(job.get("required_education"))
     if education and quals:
         components["education"] = sum(mentions(education, e) for e in quals) / len(quals)
-    salary = numeric(prefs.get("expected_salary") or profile.get("expected_salary"))
+    salary = numeric(pref("expected_salary"))
     offered = numeric(job.get("salary_max"))
-    currency = clean(prefs.get("salary_currency") or profile.get("salary_currency"))
+    currency = clean(pref("salary_currency"))
     if salary is not None and offered is not None and currency and currency.casefold() == clean(job.get("salary_currency")).casefold():
         components["salary"] = float(offered >= salary)
     considered = sum(weights[k] for k in weights if components[k] is not None)

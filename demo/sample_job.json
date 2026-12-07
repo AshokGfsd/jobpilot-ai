@@ -1,0 +1,26 @@
+{
+  "title": "Senior Python Backend Engineer",
+  "company": "Northstar Demo Labs",
+  "location": "Bengaluru / Remote",
+  "url": "https://boards.greenhouse.io/northstar-demo/jobs/1001",
+  "description": "Join Northstar Demo Labs to build FastAPI services, PostgreSQL data pipelines, and Celery worker queues. Requires at least 3 years of Python experience, strong SQL fundamentals, and Docker proficiency.",
+  "skills": [
+    "Python",
+    "FastAPI",
+    "PostgreSQL",
+    "Docker",
+    "Kubernetes"
+  ],
+  "details": {
+    "work_mode": "Remote",
+    "min_experience_years": 3,
+    "salary_max": 2800000,
+    "salary_currency": "INR",
+    "required_work_authorization": ["India"],
+    "required_education": ["B.Tech"],
+    "screening_questions": [
+      "Are you authorized to work in India?",
+      "How many years of Python backend experience do you have?"
+    ]
+  }
+}

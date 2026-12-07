@@ -1,0 +1,14 @@
+From: alerts@example.org
+To: candidate@example.invalid
+Subject: Backend Python Engineer - Hybrid Bengaluru (Sample Alert)
+Content-Type: text/plain; charset="utf-8"
+
+Northstar Demo Labs is hiring a Backend Python Engineer in Bengaluru.
+
+Responsibilities:
+- Build FastAPI APIs and PostgreSQL schemas with Alembic migrations.
+- Maintain Celery background workers and Redis queues.
+
+Requirements:
+- 3+ years with Python, SQL, and Docker.
+- Experience writing automated pytest integration tests.

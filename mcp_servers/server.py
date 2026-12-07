@@ -121,7 +121,7 @@ def export_tool(fmt):
     def render(profile: Snapshot, text: str) -> str:
         if not validate_resume(profile, text)["valid"]:
             raise ValueError("Resume contains unsupported claims")
-        return base64.b64encode(export_resume({"text":text}, fmt)).decode("ascii")
+        return base64.b64encode(export_resume({"text": text, "pages": 2}, fmt)).decode("ascii")
     server.tool(name=f"export_resume_{fmt}", description="Export validated resume as base64.")(render)
 
 
@@ -177,6 +177,7 @@ def interview_tool(name, category):
 
 for name, category in [("generate_hr_questions","hr"),("generate_technical_questions","technical"),
         ("generate_coding_questions","coding"),("generate_project_questions","project"),
+        ("generate_managerial_questions","managerial"),
         ("generate_sample_answers",""),("generate_interview_study_plan","study_plan")]:
     interview_tool(name, category)
 

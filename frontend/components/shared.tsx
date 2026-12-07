@@ -7,14 +7,24 @@ import { pretty } from "@/lib/domain";
 import { Button } from "./ui/button";
 
 export function useData<T>(path:string, revision=0) {
-  const [result,setResult]=useState<{key:string,data:T|null,error:string}>({key:"",data:null,error:""});
+  const scope=path+"~"+revision;
+  const [result,setResult]=useState<{scope:string,data:T|null,error:string}>({scope:"",data:null,error:""});
   const [retry,setRetry]=useState(0);
-  const key=path+"~"+revision+"~"+retry;
   useEffect(()=>{const controller=new AbortController();
-    api<T>(path,"GET",undefined,controller.signal).then(data=>{if(!controller.signal.aborted)setResult({key,data,error:""});}).catch(e=>{if(!controller.signal.aborted)setResult({key,data:null,error:e.message});});
+    api<T>(path,"GET",undefined,controller.signal)
+      .then(data=>{if(!controller.signal.aborted)setResult({scope,data,error:""});})
+      .catch(e=>{if(!controller.signal.aborted)setResult({scope,data:null,error:e instanceof Error?e.message:"The request failed."});});
     return ()=>controller.abort();
-  },[key,path]);
-  return {...(result.key===key?result:{data:null,error:""}),reload:()=>setRetry(x=>x+1)};
+  },[scope,path,retry]);
+  const active=result.scope===scope?result:{data:null,error:""};
+  return {
+    data:active.data,
+    error:active.error,
+    reload:()=>{
+      setResult(prev=>prev.scope===scope&&prev.error?{scope,data:prev.data,error:""}:prev);
+      setRetry(x=>x+1);
+    }
+  };
 }
 export function useAction() {
   const [busy,setBusy]=useState(false), [message,setMessage]=useState(""), [error,setError]=useState("");

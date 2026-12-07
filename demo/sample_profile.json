@@ -1,0 +1,81 @@
+{
+  "base_version": 0,
+  "data": {
+    "name": "Ananya Sundaram",
+    "email": "ananya.sundaram@example.invalid",
+    "phone": "+91-000-555-0199",
+    "location": "Bengaluru, India",
+    "github": "https://github.com/ananya-example",
+    "portfolio": "https://ananya-example.invalid",
+    "summary": "Backend software engineer focused on Python APIs, PostgreSQL query tuning, and reliable worker queues.",
+    "experience_years": 4,
+    "work_authorization": ["India"],
+    "licenses": ["BTech Computer Science"],
+    "preferred_roles": ["Backend Engineer", "Python Engineer"],
+    "preferred_locations": ["Bengaluru", "Remote"],
+    "work_mode": ["Remote", "Hybrid"],
+    "expected_salary": 2400000,
+    "salary_currency": "INR",
+    "skills": [
+      "Python",
+      "FastAPI",
+      "PostgreSQL",
+      "SQL",
+      "Docker",
+      "Redis",
+      "Celery"
+    ],
+    "experience": [
+      {
+        "title": "Backend Engineer",
+        "company": "Kaveri Systems Demo",
+        "start_date": "2022-06",
+        "end_date": "Present",
+        "description": "Designed Python and FastAPI services backed by PostgreSQL and Celery task queues."
+      },
+      {
+        "title": "Junior Software Engineer",
+        "company": "Deccan Cloud Sample",
+        "start_date": "2020-07",
+        "end_date": "2022-05",
+        "description": "Implemented REST endpoints, SQL migrations, and automated pytest regression suites."
+      }
+    ],
+    "projects": [
+      {
+        "name": "LedgerSync",
+        "description": "Built a transactional Python worker with idempotent PostgreSQL state transitions.",
+        "technologies": ["Python", "PostgreSQL", "Docker"],
+        "github": "https://github.com/ananya-example/ledgersync"
+      }
+    ],
+    "education": [
+      {
+        "degree": "B.Tech",
+        "field": "Computer Science",
+        "institution": "Sample Institute of Technology",
+        "start_date": "2016-08",
+        "end_date": "2020-05"
+      }
+    ],
+    "certifications": [
+      {
+        "name": "PostgreSQL Associate Demo",
+        "issuer": "OpenData Org",
+        "date": "2023-11"
+      }
+    ],
+    "screening_answers": [
+      {
+        "question": "Are you authorized to work in India?",
+        "answer": "Yes, authorized to work in India without sponsorship.",
+        "approved": true
+      },
+      {
+        "question": "How many years of Python backend experience do you have?",
+        "answer": "4 years building production Python and PostgreSQL services.",
+        "approved": true
+      }
+    ]
+  }
+}

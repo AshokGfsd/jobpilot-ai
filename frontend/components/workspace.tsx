@@ -1,5 +1,5 @@
 "use client";
-import { useEffect,useState } from "react";
+import { useEffect,useRef,useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import {Activity, AudioLines, Bell, BookOpen, Boxes, BriefcaseBusiness, ChevronRight, CircleUserRound, ClipboardList, Compass, Crosshair, FileText, GraduationCap, House, Layers3, LogOut, Menu, Moon, Orbit, Plane, Settings2, SlidersHorizontal, Sun, X} from "lucide-react";
@@ -29,6 +29,7 @@ export default function Workspace(){
   const path=usePathname(),[view="",id,tab]=path.split("/").filter(Boolean);
   const [user,setUser]=useState<User|null|undefined>(undefined),[error,setError]=useState(""),[attempt,setAttempt]=useState(0);
   const [mobile,setMobile]=useState(false),[dark,setDark]=useState(false);
+  const openBtnRef=useRef<HTMLButtonElement>(null),closeBtnRef=useRef<HTMLButtonElement>(null),restoreFocus=useRef(false);
   const signout=useAction();
   useEffect(()=>{const ctrl=new AbortController();setError("");
     api<User>("/auth/me","GET",undefined,ctrl.signal).then(setUser).catch(e=>{if(ctrl.signal.aborted)return;if(e instanceof RequestError&&e.status===401)setUser(null);else setError(e.message);});
@@ -37,9 +38,10 @@ export default function Workspace(){
   },[attempt]);
   useEffect(()=>{const mode=localStorage.getItem("jobpilot-theme");setDark(mode?mode==="dark":matchMedia("(prefers-color-scheme: dark)").matches);},[]);
   useEffect(()=>{document.documentElement.dataset.theme=dark?"dark":"light";},[dark]);
-  useEffect(()=>{setMobile(false);},[path]);
-  useEffect(()=>{if(!mobile)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape")setMobile(false);};window.addEventListener("keydown",close);return ()=>window.removeEventListener("keydown",close);},[mobile]);
-  if(error)return <main className="startup"><Brand/><p role="alert">{error}</p><Button onClick={()=>setAttempt(a=>a+1)}>Retry connection</Button></main>;
+  useEffect(()=>{restoreFocus.current=false;setMobile(false);},[path]);
+  useEffect(()=>{if(!mobile)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape"){restoreFocus.current=true;setMobile(false);}};window.addEventListener("keydown",close);return ()=>window.removeEventListener("keydown",close);},[mobile]);
+  useEffect(()=>{if(mobile){closeBtnRef.current?.focus();}else if(restoreFocus.current){restoreFocus.current=false;openBtnRef.current?.focus();}},[mobile]);
+  if(error)return <main className="startup"><Brand/><div className="error-box" role="alert"><p>{error}</p></div><Button onClick={()=>setAttempt(a=>a+1)}>Retry connection</Button></main>;
   if(user===undefined)return <main className="startup"><Brand/><p role="status">Opening your workspace…</p></main>;
   if(!user)return <Login onLogin={setUser}/>;
   const label=groups.flatMap(g=>Array.from(g.links as readonly (readonly [string,string,unknown])[])).find(i=>i[0]===view)?.[1]??"Workspace";
@@ -60,11 +62,11 @@ export default function Workspace(){
     }
   }
   return <div className="shell"><a href="#main" className="skip">Skip to content</a>
-    {mobile&&<button className="scrim" aria-label="Close navigation" onClick={()=>setMobile(false)}/>}
-    <aside className={"sidebar"+(mobile?" open":"")}><div className="side-brand"><Link href="/" aria-label="JobPilot overview"><Brand/></Link><button className="mobile-only icon" aria-label="Close navigation" onClick={()=>setMobile(false)}><X/></button></div>
+    {mobile&&<button type="button" className="scrim" aria-label="Dismiss navigation" onClick={()=>{restoreFocus.current=true;setMobile(false);}}/>}
+    <aside className={"sidebar"+(mobile?" open":"")}><div className="side-brand"><Link href="/" aria-label="JobPilot overview"><Brand/></Link><button ref={closeBtnRef} type="button" className="mobile-only icon" aria-label="Close navigation" onClick={()=>{restoreFocus.current=true;setMobile(false);}}><X/></button></div>
       <nav aria-label="Workspace pages">{groups.map(group=><div className="nav-group" key={group.title}><h2>{group.title}</h2>{group.links.map(([key,title,Icon])=><Link href={"/"+key} key={key} aria-current={view===key?"page":undefined} className={view===key?"active":""}><Icon aria-hidden size={17}/>{title}</Link>)}</div>)}</nav>
-      <div className="identity"><span className="avatar">{(user.name||"W").slice(0,1).toUpperCase()}</span><div><strong>{user.name||"Account"}</strong><small>Personal workspace</small></div><button className="icon" aria-label="Sign out" disabled={signout.busy} onClick={()=>void signout.run(async()=>{await api("/auth/logout","POST");setUser(null);})}><LogOut size={16}/></button></div>{signout.feedback}
+      <div className="identity"><span className="avatar">{(user.name||"W").slice(0,1).toUpperCase()}</span><div><strong>{user.name||"Account"}</strong><small>Personal workspace</small></div><button type="button" className="icon" aria-label="Sign out" disabled={signout.busy} onClick={()=>void signout.run(async()=>{await api("/auth/logout","POST");setUser(null);})}><LogOut size={16}/></button></div>{signout.feedback}
     </aside>
-    <div className="main-area"><header className="topbar"><button aria-label="Open navigation" aria-expanded={mobile} className="mobile-only icon" onClick={()=>setMobile(true)}><Menu size={22}/></button><span className="crumb"><Layers3 size={17}/>Workspace</span><ChevronRight size={14}/><strong>{label}</strong><div className="top-actions"><button className="icon" aria-label={dark?"Use light mode":"Use dark mode"} onClick={()=>{setDark(!dark);localStorage.setItem("jobpilot-theme",dark?"light":"dark");}}>{dark?<Sun size={18}/>:<Moon size={18}/>}</button><Link className="icon" href="/notifications" aria-label="Open notifications"><Bell size={18}/></Link></div></header>
+    <div className="main-area"><header className="topbar"><button ref={openBtnRef} type="button" aria-label="Open navigation" aria-expanded={mobile} className="mobile-only icon" onClick={()=>setMobile(true)}><Menu size={22}/></button><span className="crumb"><Layers3 size={17}/>Workspace</span><ChevronRight size={14}/><strong>{label}</strong><div className="top-actions"><button type="button" className="icon" aria-label={dark?"Use light mode":"Use dark mode"} onClick={()=>{setDark(!dark);localStorage.setItem("jobpilot-theme",dark?"light":"dark");}}>{dark?<Sun size={18}/>:<Moon size={18}/>}</button><Link className="icon" href="/notifications" aria-label="Open notifications"><Bell size={18}/></Link></div></header>
     <main id="main" className="canvas" key={path}>{content()}</main></div></div>;
 }

@@ -46,21 +46,48 @@ def plain(raw):
 
 
 def normalize(name, board, item):
+    if not isinstance(item, dict):
+        return None
     if name == "Greenhouse":
-        title, body, url = item["title"], item.get("content"), item["absolute_url"]
-        location = (item.get("location") or {}).get("name")
+        title, body, url = item.get("title"), item.get("content"), item.get("absolute_url")
+        loc = item.get("location")
+        location = loc.get("name") if isinstance(loc, dict) else loc if isinstance(loc, str) else None
     elif name == "Lever":
-        title, body, url = item["text"], item.get("descriptionPlain"), item["hostedUrl"]
-        location = (item.get("categories") or {}).get("location")
-    else:
+        title = item.get("text")
+        body = next((v for v in (item.get("descriptionPlain"), item.get("description"), item.get("descriptionHtml"))
+                     if isinstance(v, str) and v), "")
+        url = item.get("hostedUrl")
+        cats = item.get("categories")
+        location = cats.get("location") if isinstance(cats, dict) else None
+    elif name == "Ashby":
         if not item.get("isListed", True):
             return None
-        title, body, url = item["title"], item.get("descriptionPlain"), item["jobUrl"]
-        location = item.get("location")
-    if urlsplit(url).scheme != "https" or not urlsplit(url).hostname:
+        title = item.get("title")
+        body = next((v for v in (item.get("descriptionPlain"), item.get("descriptionHtml"), item.get("description"))
+                     if isinstance(v, str) and v), "")
+        url = item.get("jobUrl")
+        loc = item.get("location")
+        location = loc.get("name") if isinstance(loc, dict) else loc if isinstance(loc, str) else None
+    else:
         return None
-    return {"title": title, "company": item.get("companyName") or board,
-            "description": plain(body), "url": url, "location": location or ""}
+    if not isinstance(title, str) or not isinstance(url, str):
+        return None
+    if len(url) > 2048 or any(c.isspace() or ord(c) < 32 for c in url) or "\\" in url:
+        return None
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        return None
+    clean_title = title.strip()[:300]
+    company = item.get("companyName")
+    clean_company = (company if isinstance(company, str) and company.strip() else str(board or "")).strip()[:300]
+    clean_location = (location if isinstance(location, str) else "").strip()[:300]
+    if not clean_title or not clean_company:
+        return None
+    return {"title": clean_title, "company": clean_company,
+            "description": plain(body if isinstance(body, str) else ""), "url": url, "location": clean_location}
 
 
 def fetch_board(name, board, client):
@@ -71,6 +98,8 @@ def fetch_board(name, board, client):
     for offset in range(0, 1000, 100):
         url = FEEDS[name].format(board, offset=offset)
         with client.stream("GET", url, follow_redirects=False) as response:
+            if 300 <= response.status_code < 400:
+                raise ValueError("Redirects are not permitted")
             response.raise_for_status()
             buffer = bytearray()
             for chunk in response.iter_bytes(chunk_size=65536):

@@ -156,3 +156,44 @@ def test_draft_upload_email_and_owner_boundary(environment):
     assert success(client.get("/api/jobs")) == []
     with sessions() as db:
         assert db.get(Job, private_id) is not None
+
+
+def test_edit_resume_preserves_coverage_and_rebuilds_evidence(environment):
+    client, _, password = environment
+    login(client, password)
+    profile = {
+        **PROFILE,
+        "certifications": [{"name": "CKAD", "issuer": "CNCF", "date": "2025"}],
+    }
+    success(client.put("/api/profile", json={"base_version": 0, "data": profile}))
+    job = success(client.post("/api/jobs", json=JOB))
+    resume = success(client.post(f"/api/jobs/{job['id']}/resumes", json={"template": "backend", "pages": 1}))
+    rid = resume["id"]
+    initial_coverage = resume["keyword_coverage"]
+    assert isinstance(initial_coverage, int) and initial_coverage == 50
+
+    # Approving with unchanged text preserves keyword_coverage (BUG-005).
+    approved_same = success(client.patch(f"/api/resumes/{rid}", json={"text": resume["text"], "approved": True}))
+    assert approved_same["approved"] is True
+    assert approved_same["keyword_coverage"] == initial_coverage
+
+    # Toggling approval with omitted text also preserves keyword_coverage.
+    unapproved = success(client.patch(f"/api/resumes/{rid}", json={"approved": False}))
+    assert unapproved["approved"] is False
+    assert unapproved["keyword_coverage"] == initial_coverage
+
+    # Editing text clears keyword_coverage, resets approved unless set, and rebuilds evidence from (section, text) pairs (BUG-007).
+    edited_text = "Skills\nPython\n\nCertifications\nCKAD · CNCF · 2025"
+    edited = success(client.patch(f"/api/resumes/{rid}", json={"text": edited_text}))
+    assert edited["approved"] is False
+    assert edited["keyword_coverage"] is None
+    assert [(e["section"], e["text"]) for e in edited["evidence"]] == [
+        ("Skills", "Python"),
+        ("Certifications", "CKAD · CNCF · 2025"),
+    ]
+
+    # Removing a section drops its evidence and changing text + approved=True keeps approval.
+    narrowed = success(client.patch(f"/api/resumes/{rid}", json={"text": "Skills\nPython", "approved": True}))
+    assert narrowed["approved"] is True
+    assert narrowed["keyword_coverage"] is None
+    assert [(e["section"], e["text"]) for e in narrowed["evidence"]] == [("Skills", "Python")]

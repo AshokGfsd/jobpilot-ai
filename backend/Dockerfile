@@ -9,6 +9,7 @@ COPY backend/templates templates
 COPY backend/alembic.ini .
 COPY backend/migrations migrations
 COPY backend/tests tests
+COPY demo demo
 COPY mcp_servers mcp_servers
 RUN useradd --create-home --uid 10001 jobpilot
 USER jobpilot
