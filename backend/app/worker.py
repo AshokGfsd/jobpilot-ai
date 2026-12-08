@@ -323,7 +323,8 @@ def process_one(db, uid, action, key, cfg):
             language=settings.get("language", "en"),
             settings=settings,
         )
-        application.interview = {**result, "profile_version": profile.version, "resume_id": resume.id}
+        from uuid import uuid4
+        application.interview = {**result, "profile_version": profile.version, "resume_id": resume.id, "pack_id": uuid4().hex}
         audit(db, uid, "interview.generated", application.id)
         return 1
     job = owned(db, Job, uid, key)

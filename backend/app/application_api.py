@@ -166,9 +166,31 @@ def generate_interview(application_id: int, body: InterviewInput, user: User = u
     resume = owned(db, Resume, user.id, item.resume_id)
     job = owned(db, Job, user.id, item.job_id)
     current = owned(db, ProfileVersion, user.id, resume.profile_version_id)
-    result = intelligence.prepare_interview(current.data, item.snapshot.get("job") or job_data(job), resume.data, body.language,
-                                            settings_for(db, user.id))
-    item.interview = {**result, "profile_version": current.version, "resume_id": resume.id}
+    from uuid import uuid4
+    from . import mcp_client
+    settings = settings_for(db, user.id)
+    if body.question_count is not None:
+        settings["question_count"] = body.question_count
+    selected_job = item.snapshot.get("job") or job_data(job)
+    if mcp_client.workflow_enabled():
+        try:
+            result = mcp_client.workflow("generate_career_interview", {
+                "profile": mcp_client.snapshot(current), "job": selected_job,
+                "submitted_resume": resume.data, "language": body.language,
+                "settings": mcp_client.model_settings(settings)})
+            questions = result.get("questions", [])
+            if ({q.get("category") for q in questions} != {"hr", "technical", "coding", "project", "managerial"}
+                    or not 5 <= len(questions) <= 15
+                    or (body.question_count and len(questions) != body.question_count)):
+                raise ValueError("Incomplete interview pack")
+            result["execution_path"] = "mcp"
+        except (ValueError, KeyError, TypeError, AttributeError):
+            result = intelligence.prepare_interview(current.data, selected_job, resume.data, body.language, settings)
+            result["execution_path"] = "local_fallback"
+    else:
+        result = intelligence.prepare_interview(current.data, selected_job, resume.data, body.language, settings)
+    item.interview = {**result, "profile_version": current.version, "resume_id": resume.id,
+                      "pack_id": uuid4().hex}
     audit(db, user.id, "interview.generated", item.id)
     db.commit()
     return item.interview
@@ -178,12 +200,14 @@ def generate_interview(application_id: int, body: InterviewInput, user: User = u
 def practice(application_id: int, body: PracticeInput, user: User = user_dep, db: Session = db_dep):
     item = owned(db, Application, user.id, application_id, lock=True)
     questions = (item.interview or {}).get("questions", [])
+    if body.pack_id and body.pack_id != (item.interview or {}).get("pack_id"):
+        raise HTTPException(409, "Practice set changed; reload the current questions")
     if body.question_index >= len(questions):
         raise HTTPException(422, "Select a question from the generated practice set")
     question = questions[body.question_index]
     result = intelligence.evaluate_practice(question, body.answer, body.language, settings_for(db, user.id))
     record = InterviewAnswer(user_id=user.id, application_id=item.id, question=question["question"],
-                             answer=body.answer, result=result)
+                             answer=body.answer, result={**result, "pack_id": (item.interview or {}).get("pack_id")})
     db.add(record)
     audit(db, user.id, "practice.evaluated", item.id)
     db.commit()

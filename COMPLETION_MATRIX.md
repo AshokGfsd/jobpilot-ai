@@ -15,3 +15,6 @@ Not yet verified or not fully implemented: real employer-authorized submission (
 - Optional version-aware memory indexing on scheduled matching; existing manual index endpoint retained. Semantic reuse in resume/interview remains incomplete.
 - Optional Redis single-inference lock, enabled in low-resource override. Not a durable inference queue; benchmark and contention tests still required.
 - Latest previously verified baseline: cbd44e8867cf941566d1e6808a5555e79c9a35ee, 85 tests passed. This new revision requires its own CI. Other unresolved acceptance items above remain open.
+
+- Added optional fixed-operation MCP routing for matching, validated resume drafting and interview generation, with local fallback. Set MCP_WORKFLOW_ENABLED=1 to opt in; requires authenticated internal MCP service. Model-selected arbitrary tools are not enabled. Full transport integration tests for these new paths are outstanding.
+- Added selectable 5/10/15 question packs and pack IDs guarding stale practice responses. Practice history keeps the pack ID. Live model output quality and full multi-session interview persistence remain unverified.

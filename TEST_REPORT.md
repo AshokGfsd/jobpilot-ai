@@ -5,3 +5,5 @@ Verified baseline: cbd44e8867cf941566d1e6808a5555e79c9a35ee, GitHub Actions run 
 New changes in this commit require fresh CI: Tanglish persistence, missing interview guard, dashboard filtering, alias additions, optional dedicated-folder read-only IMAP ingestion, scheduled version-aware memory indexing, optional Redis coordination, emergency-stop check. The IMAP integration has not been tested with a live account; automatic indexing and shared locks need concurrency/live model tests. No real applications sent.
 
 Release remains blocked on complete authorized provider integration, full dependency remediation and independent security review, real target model/resource testing, restore and HTTPS checks.
+
+Additional revision: optional MCP career operations with locally checked eligibility/resume text; configurable question counts and stale pack protection. Fresh CI required; no live model or transport test results claimed for these additions.

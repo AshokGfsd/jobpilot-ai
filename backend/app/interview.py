@@ -73,8 +73,12 @@ def prepare_interview(profile, job, resume, language="en", settings=None):
     rows += sorted(evidence, key=lambda r: len(words(r["text"]) & tokens), reverse=True)[:8]
     rows = [{**r, "text": r["text"][:700]} for r in rows]
     references = {r["ref"]: r["text"] for r in rows}
+    count = (settings or {}).get("question_count")
+    if count not in (None, 5, 10, 15):
+        raise ValueError("Select 5, 10 or 15 questions")
+    count_instruction = f"Generate exactly {count} questions. " if count else ""
     result, metrics = structured(InterviewPack,
-        f"Write explanations and questions in {language}. Generate a predicted practice set with at least one question "
+        f"Write explanations and questions in {language}. {count_instruction}Generate a predicted practice set with at least one question "
         "each for hr, technical, coding, project and managerial. Use STAR when appropriate. Cover the role and actual "
         "requirements, give a useful answer, rationale, follow-ups and mistakes. Include a short code example for coding "
         "when appropriate, otherwise an empty string. Use the supplied reference IDs for personal talking points. "
@@ -85,6 +89,8 @@ def prepare_interview(profile, job, resume, language="en", settings=None):
          "description": description, "evidence": rows}, settings)
     if {q.category for q in result.questions} != {"hr", "technical", "coding", "project", "managerial"}:
         raise IntelligenceUnavailable("The model omitted a required practice category. Regenerate this set.")
+    if count is not None and len(result.questions) != count:
+        raise IntelligenceUnavailable("The model did not return the requested question count. Regenerate or choose a smaller set.")
     questions = []
     for q in result.questions:
         if any(ref not in references for ref in q.evidence_refs):

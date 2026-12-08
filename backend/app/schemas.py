@@ -78,10 +78,12 @@ class ApplicationUpdate(Input):
 
 class InterviewInput(Input):
     language: Literal["en", "ta", "tanglish"] = "en"
+    question_count: Literal[5, 10, 15] | None = None
 
 
 class PracticeInput(InterviewInput):
     question_index: int = Field(ge=0)
+    pack_id: str | None = Field(default=None, max_length=64)
     answer: str = Field(min_length=1, max_length=8000)
 
 

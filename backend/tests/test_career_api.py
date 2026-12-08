@@ -221,3 +221,19 @@ def test_alert_parser_is_bounded_and_deduplicatable():
     assert a.company == "Unspecified employer"
     assert a.details["alert_review_required"]
     assert parse_alert(b"x" * (MAX_BYTES + 1)) is None
+
+
+def test_question_count_and_pack_guard():
+    from app.schemas import InterviewInput, PracticeInput
+    from pydantic import ValidationError
+    from app.application_api import practice
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from unittest.mock import patch
+    assert InterviewInput(question_count=10).question_count == 10
+    with pytest.raises(ValidationError):
+        InterviewInput(question_count=7)
+    with patch("app.application_api.owned", return_value=SimpleNamespace(interview={"pack_id": "new", "questions": []})):
+        with pytest.raises(HTTPException) as error:
+            practice(1, PracticeInput(question_index=0, answer="test", pack_id="old"), SimpleNamespace(id=1), None)
+        assert error.value.status_code == 409

@@ -20,6 +20,7 @@ export interface Resume {
 export interface Question extends Values { question: string; category: string }
 export interface InterviewPack {
   questions: Question[];
+  pack_id?: string;
   study_plan?: string[];
   label?: string;
   language?: string;

@@ -29,6 +29,7 @@ x-data-env: &data-env
   REDIS_URL: redis://redis:6379/0
   INFERENCE_LOCK_REDIS_URL: ${INFERENCE_LOCK_REDIS_URL:-}
   AUTO_MEMORY_INDEX: ${AUTO_MEMORY_INDEX:-0}
+  MCP_WORKFLOW_ENABLED: ${MCP_WORKFLOW_ENABLED:-0}
 
 services:
   postgres:

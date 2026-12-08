@@ -157,7 +157,31 @@ def store_match(db, user_id, job):
 
     lock_user(db, user_id)
     profile = require_profile(db, user_id)
-    result = match_job(profile.data, job_data(job), settings_for(db, user_id))
+    settings = settings_for(db, user_id)
+    from . import mcp_client
+    if mcp_client.workflow_enabled():
+        try:
+            result = mcp_client.workflow("match_career_job", {
+                "profile": mcp_client.snapshot(profile), "job": job_data(job),
+                "settings": mcp_client.model_settings(settings)})
+            if (not isinstance(result.get("score"), (int, float))
+                    or not 0 <= result["score"] <= 100 or not isinstance(result.get("eligibility"), dict)
+                    or "label" not in result or "evidence_coverage" not in result):
+                raise ValueError("Invalid match result")
+            # Recheck mandatory eligibility locally; remote responses never grant submission authority.
+            from .matching import _eligibility
+            local = _eligibility(profile.data, job_data(job))
+            result["eligibility"] = {**local, "automatic_submission_eligible": (
+                local["automatic_submission_eligible"] and result["evidence_coverage"] >= 60
+                and result["eligibility"].get("automatic_submission_eligible") is True)}
+            if local["status"] == "fail":
+                result["label"] = "Skip"
+            result["execution_path"] = "mcp"
+        except (ValueError, TypeError, KeyError):
+            result = match_job(profile.data, job_data(job), settings)
+            result["execution_path"] = "local_fallback"
+    else:
+        result = match_job(profile.data, job_data(job), settings)
     match = db.scalar(select(JobMatch).where(JobMatch.job_id == job.id, JobMatch.profile_version_id == profile.id))
     if match is None:
         match = JobMatch(user_id=user_id, job_id=job.id, profile_version_id=profile.id)
@@ -174,7 +198,24 @@ def store_resume(db, user_id, job, template="software-engineer", pages=2):
     from .intelligence import generate_resume
 
     profile = require_profile(db, user_id)
-    result = generate_resume(profile.data, job_data(job), template, pages, settings=settings_for(db, user_id))
+    settings = settings_for(db, user_id)
+    from . import mcp_client
+    from .resume import validate_resume
+    if mcp_client.workflow_enabled():
+        try:
+            result = mcp_client.workflow("generate_career_resume", {
+                "profile": mcp_client.snapshot(profile), "job": job_data(job),
+                "template": template, "pages": pages, "settings": mcp_client.model_settings(settings)})
+            if not validate_resume(profile.data, result["text"])["valid"]:
+                raise ValueError("Unsupported claims")
+            if not all(key in result for key in ("sections", "cover_letter", "evidence", "validation")):
+                raise ValueError("Incomplete resume")
+            result["execution_path"] = "mcp"
+        except (ValueError, TypeError, KeyError):
+            result = generate_resume(profile.data, job_data(job), template, pages, settings=settings)
+            result["execution_path"] = "local_fallback"
+    else:
+        result = generate_resume(profile.data, job_data(job), template, pages, settings=settings)
     result["job_revision"] = job.details.get("job_revision", 0)
     resume = Resume(user_id=user_id, job_id=job.id, profile_version_id=profile.id, template=template, data=result)
     db.add(resume)

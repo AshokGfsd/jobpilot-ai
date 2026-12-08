@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from starlette.responses import JSONResponse
 
 from app.evidence import profile_evidence, search_memory
-from app.intelligence import evaluate_practice, generate_resume as draft_resume, prepare_interview
+from app.intelligence import evaluate_practice, generate_resume as draft_resume, prepare_interview, match_job
 from app.providers import FEEDS, SLUG, fetch_board, normalize
 from app.resume import export_resume, validate_resume as check_resume
 from app.schemas import JobInput
@@ -94,6 +94,22 @@ def detect_duplicate_job(job: JobInput, existing: list[JobInput]) -> bool:
 @server.tool()
 def get_company_information(job: JobInput) -> dict:
     return {"company": job.company, "location": job.location}
+
+
+@server.tool()
+def match_career_job(profile: Snapshot, job: dict, settings: dict) -> dict:
+    return match_job(profile.data, job, settings)
+
+
+@server.tool()
+def generate_career_resume(profile: Snapshot, job: dict, template: str, pages: Literal[1, 2], settings: dict) -> dict:
+    return draft_resume(profile.data, job, template, pages, settings)
+
+
+@server.tool()
+def generate_career_interview(profile: Snapshot, job: dict, submitted_resume: dict,
+                              language: Literal["en", "ta", "tanglish"], settings: dict) -> dict:
+    return prepare_interview(profile.data, job, submitted_resume, language, settings)
 
 
 @server.tool()
