@@ -166,3 +166,20 @@ After a container restart (`docker compose restart`) or full stack recreate (`do
 | `422 Choose a 1024-dimensional embedding model` on `/api/memory/index` | Configured `ollama_embedding_model` produces vectors != 1024 dims | Pull and select `bge-m3` (1024 dimensions) in **Settings**, then run **Index profile**. |
 | `503 The selected export engine is unavailable` on PDF download | Running backend outside Docker on Windows without Pango/HarfBuzz | Use Docker (`docker compose`) for PDF export, or download `docx` / `txt` formats locally. |
 | `429 Too many login attempts` | 8 failed logins within 300 seconds (note: through Caddy, all clients share Caddy's bridge IP) | Wait 5 minutes (`Retry-After: 300`) or inspect `docker compose logs backend`. |
+
+## Candidate low-resource setup (development branch)
+
+For a CPU-only host, check free disk, RAM and swap before building. Use the override with the base Compose file. This config is not benchmarked or approved for production.
+
+```sh
+free -h
+df -h .
+python3 scripts/init_env.py  # only if .env does not already exist
+docker compose -f docker-compose.yml -f docker-compose.low-resource.yml config --quiet
+docker compose -f docker-compose.yml -f docker-compose.low-resource.yml up -d --build
+docker compose exec ollama ollama pull qwen3:4b
+docker compose exec ollama ollama pull bge-m3
+docker compose ps
+```
+
+Select qwen3:4b in the UI if a saved model setting overrides the environment. Keep the default loopback bind for private testing; configure trusted HTTPS before remote access. Verify available disk before each model pull. No external applications should be submitted in development.

@@ -1,0 +1,58 @@
+name: Verify JobPilot
+on:
+  push:
+    branches: ["chatgpt/jobpilot-hardening"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Validate and start isolated stack
+        run: |
+          python3 scripts/init_env.py
+          docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.low-resource.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.gpu.yml config --quiet
+          docker compose up -d --build --wait
+      - name: Backend and PostgreSQL migration tests
+        run: |
+          docker compose exec -T postgres createdb -U jobpilot jobpilot_migcheck
+          docker compose exec -T backend sh -c 'TEST_POSTGRES_URL="${DATABASE_URL%/jobpilot}/jobpilot_migcheck" PYTHONPATH=/srv:/srv/app python -m pytest tests -v'
+      - name: Frontend typecheck, tests and build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+      - name: Browser end-to-end tests
+        run: |
+          set -a
+          . ./.env
+          set +a
+          echo "::add-mask::$JOBPILOT_PASSWORD"
+          cd frontend
+          npx playwright install --with-deps chromium
+          E2E_PASSWORD="$JOBPILOT_PASSWORD" PLAYWRIGHT_BASE_URL=http://127.0.0.1:8080 npm run test:e2e
+      - name: Frontend production dependency audit
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+      - name: Package source archive
+        run: git archive --format=zip --prefix=jobpilot-ai/ -o jobpilot-ai.zip HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jobpilot-ai
+          path: jobpilot-ai.zip
+      - name: Cleanup isolated stack
+        if: always()
+        run: docker compose down -v --remove-orphans

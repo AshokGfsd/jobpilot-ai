@@ -23,13 +23,15 @@ def _model(settings, key, default):
     value = (settings or {}).get(key) or os.getenv(key.upper(), default)
     if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,126}", value):
         raise ValueError("Invalid local model name")
-    if value.endswith(("-cloud", ":cloud")):
+    if value.casefold().endswith(("-cloud", ":cloud")):
         raise ValueError("Choose a locally installed model")
     return value
 
 
 def _request(path, payload=None):
     base = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434").rstrip("/")
+    if payload is not None:
+        payload = {**payload, "keep_alive": os.getenv("OLLAMA_KEEP_ALIVE", "5m")}
     if not _slots.acquire(timeout=3):
         raise IntelligenceUnavailable("Local model is busy. Try again shortly.")
     try:

@@ -7,13 +7,18 @@ x-api-image: &api-image
 x-service: &service
   restart: unless-stopped
   security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
 x-data-env: &data-env
   DATABASE_URL: postgresql+psycopg://jobpilot:${POSTGRES_PASSWORD:?Generate .env first}@postgres:5432/jobpilot
-  OLLAMA_BASE_URL: http://ollama:11434
+  OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
   OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
   OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-bge-m3}
   OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}
   OLLAMA_CONCURRENCY: ${OLLAMA_CONCURRENCY:-2}
+  OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT:-90}
+  OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-5m}
   MCP_URL: http://mcp-server:8001/mcp
   MCP_TOKEN: ${MCP_TOKEN:?Generate .env first}
   REDIS_URL: redis://redis:6379/0
@@ -48,6 +53,7 @@ services:
     environment:
       OLLAMA_NO_CLOUD: "1"
       OLLAMA_NUM_PARALLEL: ${OLLAMA_CONCURRENCY:-2}
+      OLLAMA_MAX_LOADED_MODELS: ${OLLAMA_MAX_LOADED_MODELS:-1}
     volumes: [models:/root/.ollama]
     healthcheck:
       test: ["CMD","ollama","list"]
@@ -65,7 +71,11 @@ services:
     <<: [*service, *api-image]
     environment:
       MCP_TOKEN: ${MCP_TOKEN}
-      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}
+      OLLAMA_CONCURRENCY: ${OLLAMA_CONCURRENCY:-2}
+      OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT:-90}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-5m}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
     command: ["uvicorn","mcp_servers.server:app","--host","0.0.0.0","--port","8001","--no-access-log"]
     healthcheck:

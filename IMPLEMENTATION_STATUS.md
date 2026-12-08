@@ -1,3 +1,5 @@
+> **Development branch notice:** This branch changes the baseline implementation. All results below were reported for the original baseline, not independently rerun for this branch. Read [AUDIT_REPORT.md](AUDIT_REPORT.md) before deployment. New regression tests and CI checks are not proof of passing until executed.
+
 # JobPilot AI — Implementation & Verification Status
 
 **Verification Status:** Integrated verification complete across Docker Compose, PostgreSQL 16 + `pgvector`, FastAPI + LangGraph + Celery + MCP backend, and Next.js 16 + React 19 frontend.

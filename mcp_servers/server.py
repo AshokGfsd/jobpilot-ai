@@ -166,7 +166,7 @@ def verify_application_submission(provider: str) -> dict:
 
 
 def interview_tool(name, category):
-    def generate(profile: Snapshot, job: JobInput, submitted_resume: dict, language: Literal["en","ta"]="en") -> dict:
+    def generate(profile: Snapshot, job: JobInput, submitted_resume: dict, language: Literal["en","ta","tanglish"]="en") -> dict:
         pack = prepare_interview(profile.data, job.model_dump(), submitted_resume, language)
         if category == "study_plan":
             return {"study_plan": pack["study_plan"]}
@@ -183,7 +183,7 @@ for name, category in [("generate_hr_questions","hr"),("generate_technical_quest
 
 
 @server.tool()
-def evaluate_practice_answer(question: dict, answer: str, language: Literal["en","ta"]="en") -> dict:
+def evaluate_practice_answer(question: dict, answer: str, language: Literal["en","ta","tanglish"]="en") -> dict:
     return evaluate_practice(question, answer, language)
 
 

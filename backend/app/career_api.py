@@ -216,7 +216,7 @@ class SettingsPatch(Input):
     minimum_score: int | None = Field(default=None, ge=0, le=100)
     daily_limit: int | None = Field(default=None, ge=0, le=100)
     application_mode: Literal["manual", "approval", "automatic"] | None = None
-    language: Literal["en", "ta"] | None = None
+    language: Literal["en", "ta", "tanglish"] | None = None
 
     @field_validator("ollama_model", "ollama_embedding_model")
     @classmethod

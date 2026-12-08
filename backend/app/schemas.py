@@ -77,7 +77,7 @@ class ApplicationUpdate(Input):
 
 
 class InterviewInput(Input):
-    language: Literal["en", "ta"] = "en"
+    language: Literal["en", "ta", "tanglish"] = "en"
 
 
 class PracticeInput(InterviewInput):

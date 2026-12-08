@@ -25,3 +25,9 @@ Remaining: expanded providers, matching and AI grounding improvements, MCP expan
 - Scheduled actions follow dependency order; default schedule includes preparation and interview work. Interrupted submitting records are flagged for manual reconciliation.
 
 Outstanding: new job feed/authorized email integrations, freshness and update reconciliation, full MCP routing and live tool tests, semantic grounding and answer verification, shared inference queue, UI audit, verified security scans, real target benchmarks and ZIP verification. Real submission remains intentionally disabled. All new regression tests are authored but not yet executed.
+
+## Deployment and language changes
+
+- Tanglish option through backend API, MCP and frontend selectors.
+- CPU candidate Compose override, configurable model retention and timeout, external Ollama URL, bounded logs, one loaded model by default.
+- These changes do not provide a cross-process inference queue or a target hardware benchmark. Profile settings may override the model default. Existing stored settings should be reviewed before starting automation.

@@ -50,7 +50,7 @@ class PracticeReview(Response):
 
 
 def language_name(language):
-    options = {"en": "English", "english": "English", "ta": "Tamil", "tamil": "Tamil"}
+    options = {"en": "English", "english": "English", "ta": "Tamil", "tamil": "Tamil", "tanglish": "Tanglish (Tamil in Latin script)"}
     if not isinstance(language, str) or language.casefold() not in options:
         raise ValueError("Select English or Tamil.")
     return options[language.casefold()]
