@@ -1,3 +1,7 @@
-# Test report — hardening branch
+# Verification report
 
-Status: NOT VERIFIED. The baseline report belongs to the original commit. Local git clone failed because github.com could not be resolved. Regression tests have been added/updated; no passing count is claimed. CI workflow includes Compose validation, PostgreSQL/pgvector tests, frontend typecheck, unit tests, build, Playwright and npm production dependency audit. Verify workflow results before deployment. Live Ollama, external job feeds, backup restore, target resource benchmarks and independent security review remain outstanding.
+Verified baseline: cbd44e8867cf941566d1e6808a5555e79c9a35ee, GitHub Actions run 47957473540 succeeded (64 backend, 20 frontend, 1 browser E2E; 85 tests). Source ZIP artifact 16121977255 generated. Production-only npm audit reported zero vulnerabilities; full npm install reported two critical and one moderate vulnerability. Their identities/remediation are not verified.
+
+New changes in this commit require fresh CI: Tanglish persistence, missing interview guard, dashboard filtering, alias additions, optional dedicated-folder read-only IMAP ingestion, scheduled version-aware memory indexing, optional Redis coordination, emergency-stop check. The IMAP integration has not been tested with a live account; automatic indexing and shared locks need concurrency/live model tests. No real applications sent.
+
+Release remains blocked on complete authorized provider integration, full dependency remediation and independent security review, real target model/resource testing, restore and HTTPS checks.

@@ -51,11 +51,11 @@ function Notes({a,reload}:{a:Application,reload:()=>void}){
 
 function Interview({a,tab,reload}:{a:Application,tab:string,reload:()=>void}){
   const savedLang=a.interview?.language;
-  const resolvedLang=savedLang==="Tamil"||savedLang==="ta"?"ta":"en";
+  const resolvedLang=savedLang?.toLowerCase().startsWith("tanglish")?"tanglish":savedLang==="Tamil"||savedLang==="ta"?"ta":"en";
   const action=useAction(),[lang,setLang]=useState(savedLang?resolvedLang:"en"),[index,setIndex]=useState(0),[answer,setAnswer]=useState(""),[feedback,setFeedback]=useState<Values|null>(null);
   const all=a.interview?.questions??[],list=all.filter(q=>q.category===tab);
   const safeIndex=all.length?Math.min(index,all.length-1):0;
-  useEffect(()=>{if(savedLang)setLang(savedLang==="Tamil"||savedLang==="ta"?"ta":"en");},[a.id,savedLang]);
+  useEffect(()=>{if(savedLang)setLang(resolvedLang);},[a.id,savedLang,resolvedLang]);
   useEffect(()=>{setIndex(prev=>all.length?Math.min(prev,all.length-1):0);},[all.length]);
   const startOver=(n:number)=>{setIndex(n);setAnswer("");setFeedback(null);};
   return <><div className="toolbar"><select aria-label="Practice language" value={lang} onChange={e=>setLang(e.target.value)}><option value="en">English</option><option value="ta">தமிழ்</option><option value="tanglish">Tanglish</option></select><Button type="button" variant="outline" disabled={action.busy} onClick={()=>void action.run(async()=>{await api("/applications/"+a.id+"/interview","POST",{language:lang});setIndex(0);setAnswer("");setFeedback(null);reload();},"Practice questions updated.")}>{all.length?"Regenerate questions":"Generate practice questions"}</Button></div>{action.feedback}<p className="muted">{a.interview?.label||"These predicted practice questions are generated for this role."}</p>

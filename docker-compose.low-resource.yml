@@ -11,6 +11,7 @@ services:
       OLLAMA_CONCURRENCY: "1"
       OLLAMA_TIMEOUT: "300"
       OLLAMA_KEEP_ALIVE: "0"
+      INFERENCE_LOCK_REDIS_URL: redis://redis:6379/0
   celery-worker:
     environment:
       OLLAMA_MODEL: qwen3:4b
@@ -18,6 +19,7 @@ services:
       OLLAMA_CONCURRENCY: "1"
       OLLAMA_TIMEOUT: "300"
       OLLAMA_KEEP_ALIVE: "0"
+      INFERENCE_LOCK_REDIS_URL: redis://redis:6379/0
   mcp-server:
     environment:
       OLLAMA_MODEL: qwen3:4b
@@ -25,3 +27,4 @@ services:
       OLLAMA_CONCURRENCY: "1"
       OLLAMA_TIMEOUT: "300"
       OLLAMA_KEEP_ALIVE: "0"
+      INFERENCE_LOCK_REDIS_URL: redis://redis:6379/0

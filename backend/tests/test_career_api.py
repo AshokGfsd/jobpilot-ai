@@ -197,3 +197,27 @@ def test_edit_resume_preserves_coverage_and_rebuilds_evidence(environment):
     assert narrowed["approved"] is True
     assert narrowed["keyword_coverage"] is None
     assert [(e["section"], e["text"]) for e in narrowed["evidence"]] == [("Skills", "Python")]
+
+
+def test_practice_without_interview_returns_validation_error(environment):
+    # Guard the API against missing interview data; end-to-end lifecycle remains covered above.
+    from app.application_api import practice
+    from types import SimpleNamespace
+    from app.schemas import PracticeInput
+    from fastapi import HTTPException
+    from unittest.mock import patch
+    with patch("app.application_api.owned", return_value=SimpleNamespace(interview=None)):
+        with pytest.raises(HTTPException) as error:
+            practice(1, PracticeInput(question_index=0, answer="test"), SimpleNamespace(id=1), None)
+        assert error.value.status_code == 422
+
+
+def test_alert_parser_is_bounded_and_deduplicatable():
+    from app.mail_ingest import parse_alert, MAX_BYTES
+    raw = b"Subject: React developer\r\nMessage-ID: <example@example.org>\r\nContent-Type: text/plain\r\n\r\nReact and Node.js opening"
+    a = parse_alert(raw)
+    b = parse_alert(raw)
+    assert a.details["alert_message_hash"] == b.details["alert_message_hash"]
+    assert a.company == "Unspecified employer"
+    assert a.details["alert_review_required"]
+    assert parse_alert(b"x" * (MAX_BYTES + 1)) is None

@@ -177,7 +177,7 @@ def generate_interview(application_id: int, body: InterviewInput, user: User = u
 @router.post("/applications/{application_id}/practice")
 def practice(application_id: int, body: PracticeInput, user: User = user_dep, db: Session = db_dep):
     item = owned(db, Application, user.id, application_id, lock=True)
-    questions = item.interview.get("questions", [])
+    questions = (item.interview or {}).get("questions", [])
     if body.question_index >= len(questions):
         raise HTTPException(422, "Select a question from the generated practice set")
     question = questions[body.question_index]

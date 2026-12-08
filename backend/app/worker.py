@@ -368,6 +368,22 @@ def advance(uid, submission_adapter=None):
             model = Application if action == "interviews" else Job
             keys = cfg.providers if action == "discovery" else list(db.scalars(select(model.id).where(model.user_id == uid)))
         count = 0
+        if action == "discovery" and os.getenv("JOB_ALERT_IMAP_ENABLED") == "1":
+            from .mail_ingest import sync_alert_mail
+            with SessionLocal.begin() as db:
+                run = db.get(AutomationRun, rid, with_for_update=True)
+                if not run or run.status != "running":
+                    return
+                count += sync_alert_mail(db, uid)
+        if action == "matching" and os.getenv("AUTO_MEMORY_INDEX") == "1":
+            from .memory import ensure_memory_index
+            try:
+                with SessionLocal.begin() as db:
+                    if settings_for(db, uid).get("use_models"):
+                        ensure_memory_index(db, uid)
+            except Exception:
+                with SessionLocal.begin() as db:
+                    notify(db, uid, "memory_index_unavailable", "Automatic memory indexing unavailable; matching uses its normal fallback.")
         if action == "applications" and submission_adapter is not None:
             if not isinstance(submission_adapter, SubmissionAdapter):
                 raise ValueError("Invalid submission adapter")
@@ -388,6 +404,9 @@ def advance(uid, submission_adapter=None):
                         return
                     if rule.state == "paused":
                         run.status = "queued"
+                        return
+                    if rule.state == "emergency-stop":
+                        run.status = "cancelled"
                         return
                     if action == "discovery":
                         try:

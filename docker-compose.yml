@@ -27,6 +27,8 @@ x-data-env: &data-env
   MCP_URL: http://mcp-server:8001/mcp
   MCP_TOKEN: ${MCP_TOKEN:?Generate .env first}
   REDIS_URL: redis://redis:6379/0
+  INFERENCE_LOCK_REDIS_URL: ${INFERENCE_LOCK_REDIS_URL:-}
+  AUTO_MEMORY_INDEX: ${AUTO_MEMORY_INDEX:-0}
 
 services:
   postgres:
@@ -87,6 +89,7 @@ services:
       OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT:-90}
       OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-5m}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+      INFERENCE_LOCK_REDIS_URL: ${INFERENCE_LOCK_REDIS_URL:-}
     command: ["uvicorn","mcp_servers.server:app","--host","0.0.0.0","--port","8001","--no-access-log"]
     healthcheck:
       test: ["CMD","python","-c","import socket; socket.create_connection(('localhost',8001),2).close()"]
@@ -109,7 +112,13 @@ services:
       retries: 12
   celery-worker:
     <<: [*service, *api-image]
-    environment: *data-env
+    environment:
+      <<: *data-env
+      JOB_ALERT_IMAP_ENABLED: ${JOB_ALERT_IMAP_ENABLED:-0}
+      JOB_ALERT_IMAP_HOST: ${JOB_ALERT_IMAP_HOST:-}
+      JOB_ALERT_IMAP_USER: ${JOB_ALERT_IMAP_USER:-}
+      JOB_ALERT_IMAP_PASSWORD: ${JOB_ALERT_IMAP_PASSWORD:-}
+      JOB_ALERT_IMAP_FOLDER: ${JOB_ALERT_IMAP_FOLDER:-JobPilot}
     command: ["celery","-A","app.worker:celery","worker","-l","INFO","--concurrency=1"]
     depends_on:
       migrate: {condition: service_completed_successfully}

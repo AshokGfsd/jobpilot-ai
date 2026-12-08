@@ -50,23 +50,33 @@ def model_name(settings):
     return settings.get("ollama_embedding_model") or os.getenv("OLLAMA_EMBEDDING_MODEL", "bge-m3")
 
 
-@router.post("/memory/index")
-def index_memory(user=Depends(current_user), db=Depends(get_db)):
-    profile = latest_profile(db, user.id)
+def ensure_memory_index(db, user_id, force=False):
+    profile = latest_profile(db, user_id)
     if profile is None:
         raise HTTPException(409, "Approve a profile first")
     items = list(dict.fromkeys(chunks(profile.data)))
-    settings = settings_for(db, user.id)
+    settings = settings_for(db, user_id)
+    db.execute(select(ProfileVersion.id).where(ProfileVersion.id == profile.id).with_for_update())
+    current = db.get(MemoryIndex, profile.id)
+    if not force and current and current.model == model_name(settings):
+        return {"count": len(items), "profile_version": profile.version}
     vectors = []
     for i in range(0, len(items), 64):
         vectors.extend(embed(items[i:i + 64], settings))
     db.execute(select(ProfileVersion.id).where(ProfileVersion.id == profile.id).with_for_update())
     db.execute(delete(ProfileEmbedding).where(ProfileEmbedding.version_id == profile.id))
     db.merge(MemoryIndex(version_id=profile.id, model=model_name(settings)))
-    db.add_all([ProfileEmbedding(user_id=user.id, version_id=profile.id, text=t, embedding=v)
+    db.add_all([ProfileEmbedding(user_id=user_id, version_id=profile.id, text=t, embedding=v)
                 for t, v in zip(items, vectors, strict=True)])
-    db.commit()
+    db.flush()
     return {"count": len(items), "profile_version": profile.version}
+
+
+@router.post("/memory/index")
+def index_memory(user=Depends(current_user), db=Depends(get_db)):
+    result = ensure_memory_index(db, user.id, force=True)
+    db.commit()
+    return result
 
 
 @router.get("/memory")

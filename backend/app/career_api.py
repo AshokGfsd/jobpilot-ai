@@ -287,7 +287,16 @@ def overview(user: User = user_dep, db: Session = db_dep):
     def count(model, *where):
         return db.scalar(select(func.count()).select_from(model).where(model.user_id == user.id, *where))
     profile = latest_profile(db, user.id)
-    strong = count(JobMatch, JobMatch.profile_version_id == profile.id, JobMatch.score >= 80) if profile else 0
+    strong = 0
+    if profile:
+        for match, job in db.execute(select(JobMatch, Job).join(Job, JobMatch.job_id == Job.id).where(
+                JobMatch.user_id == user.id, Job.user_id == user.id,
+                JobMatch.profile_version_id == profile.id, JobMatch.score >= 80)):
+            if (match.data.get("label") in {"Excellent match", "Strong match"}
+                    and match.data.get("evidence_coverage", 0) >= 60
+                    and (match.data.get("eligibility") or {}).get("status") != "fail"
+                    and job.details.get("feed_status") != "not_seen" and job.details.get("is_closed") is not True):
+                strong += 1
     from .models import ApplicationEvent
     event_counts = dict(db.execute(select(ApplicationEvent.status, func.count(func.distinct(ApplicationEvent.application_id)))
                                    .where(ApplicationEvent.user_id == user.id).group_by(ApplicationEvent.status)).all())

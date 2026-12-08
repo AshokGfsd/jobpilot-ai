@@ -4,6 +4,7 @@ import math
 import os
 import re
 import threading
+from contextlib import contextmanager
 from typing import TypeVar
 
 import httpx
@@ -28,6 +29,36 @@ def _model(settings, key, default):
     return value
 
 
+@contextmanager
+def shared_slot():
+    """Optional cross-process bounded lock shared by API, worker and MCP."""
+    url = os.getenv("INFERENCE_LOCK_REDIS_URL")
+    if not url:
+        yield
+        return
+    from redis import Redis
+    from redis.exceptions import RedisError
+    client = Redis.from_url(url, socket_connect_timeout=2, socket_timeout=2)
+    lock = client.lock("jobpilot:ollama:inference", timeout=max(120, 3 * float(os.getenv("OLLAMA_TIMEOUT", "90")) + 30),
+                       blocking_timeout=3)
+    acquired = False
+    try:
+        try:
+            acquired = lock.acquire()
+        except RedisError:
+            raise IntelligenceUnavailable("Shared inference coordination is unavailable.") from None
+        if not acquired:
+            raise IntelligenceUnavailable("Shared local model is busy. Try again shortly.")
+        yield
+    finally:
+        if acquired:
+            try:
+                lock.release()
+            except RedisError:
+                pass
+        client.close()
+
+
 def _request(path, payload=None):
     base = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434").rstrip("/")
     if payload is not None:
@@ -35,7 +66,7 @@ def _request(path, payload=None):
     if not _slots.acquire(timeout=3):
         raise IntelligenceUnavailable("Local model is busy. Try again shortly.")
     try:
-        with httpx.Client(timeout=httpx.Timeout(float(os.getenv("OLLAMA_TIMEOUT", "90")), connect=3.0),
+        with shared_slot(), httpx.Client(timeout=httpx.Timeout(float(os.getenv("OLLAMA_TIMEOUT", "90")), connect=3.0),
                           follow_redirects=False, trust_env=False) as client:
             for attempt in range(2):
                 try:
