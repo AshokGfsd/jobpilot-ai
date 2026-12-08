@@ -1,9 +1,6 @@
 name: jobpilot
 x-api-image: &api-image
   image: jobpilot-backend:local
-  build:
-    context: .
-    dockerfile: backend/Dockerfile
 x-service: &service
   restart: unless-stopped
   security_opt: ["no-new-privileges:true"]
@@ -101,6 +98,11 @@ services:
       retries: 10
   backend:
     <<: [*service, *api-image]
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      args:
+        INCLUDE_TEST_DEPS: ${INCLUDE_TEST_DEPS:-0}
     environment:
       <<: *data-env
       JWT_SECRET: ${JWT_SECRET:?Generate .env first}

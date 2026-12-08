@@ -3,7 +3,8 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/srv
 WORKDIR /srv
 RUN apt-get update && apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 fonts-dejavu-core libharfbuzz-subset0 && rm -rf /var/lib/apt/lists/*
 COPY backend/requirements.lock .
-RUN pip install --no-cache-dir -r requirements.lock
+ARG INCLUDE_TEST_DEPS=0
+RUN if [ "$INCLUDE_TEST_DEPS" = "1" ]; then pip install --no-cache-dir --no-compile -r requirements.lock; else grep -vE "^(playwright|pytest|iniconfig|pluggy|pygments|colorama|pyee)==" requirements.lock > /tmp/runtime.lock && pip install --no-cache-dir --no-compile -r /tmp/runtime.lock && rm /tmp/runtime.lock; fi && pip check
 COPY backend/app app
 COPY backend/templates templates
 COPY backend/alembic.ini .

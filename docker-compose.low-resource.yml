@@ -1,6 +1,10 @@
 # CPU-only candidate settings. Verify on target hardware before production.
 services:
   ollama:
+    image: jobpilot-ollama-cpu:local
+    build:
+      context: .
+      dockerfile: infrastructure/ollama/Dockerfile.cpu
     environment:
       OLLAMA_NUM_PARALLEL: "1"
       OLLAMA_MAX_LOADED_MODELS: "1"

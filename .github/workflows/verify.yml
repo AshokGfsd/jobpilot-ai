@@ -28,7 +28,9 @@ jobs:
           docker compose config --quiet
           docker compose -f docker-compose.yml -f docker-compose.low-resource.yml config --quiet
           docker compose -f docker-compose.yml -f docker-compose.gpu.yml config --quiet
-          docker compose up -d --build --wait
+          docker compose build --build-arg INCLUDE_TEST_DEPS=1 backend
+          docker compose build frontend
+          docker compose up -d --no-build --wait
       - name: Backend and PostgreSQL migration tests
         run: |
           docker compose exec -T postgres createdb -U jobpilot jobpilot_migcheck
@@ -107,7 +109,8 @@ jobs:
       - name: Start CPU candidate stack
         run: |
           python3 scripts/init_env.py
-          docker compose -f docker-compose.yml -f docker-compose.low-resource.yml up -d --build --wait
+          docker compose -f docker-compose.yml -f docker-compose.low-resource.yml build backend frontend ollama
+          docker compose -f docker-compose.yml -f docker-compose.low-resource.yml up -d --no-build --wait
           docker compose exec -T ollama ollama pull qwen3:4b
           docker compose exec -T ollama ollama pull bge-m3
       - name: Synthetic real model benchmark

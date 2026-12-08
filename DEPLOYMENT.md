@@ -187,3 +187,7 @@ Select qwen3:4b in the UI if a saved model setting overrides the environment. Ke
 ## One-command CPU setup
 
 Run `bash setup.sh` from the repository root. The script installs missing Debian/Ubuntu dependencies where available, preserves existing credentials and named volumes, uses the CPU override, downloads the local models, and checks the stack. Existing UI settings may override model defaults. Remote access and external provider credentials require separate authorized configuration. Run the optional benchmark on the actual target host.
+
+## Recover disk-limited CPU installation
+
+After a failed build, run `bash setup.sh --recover-build-cache`. This explicitly removes unused Docker build cache (including unused cache from other builds) and, only if no existing containers use it, the old full `ollama/ollama:latest` image. No containers, named volumes, profile data or `.env` are deleted. The compact CPU image extracts the official Linux release without GPU runtime directories. Backend is built once with test-only Playwright/pytest dependencies excluded; CI still builds with tests enabled. The script checks both Docker and containerd storage and stops if model downloads do not fit. Actual target-host smoke testing is required.

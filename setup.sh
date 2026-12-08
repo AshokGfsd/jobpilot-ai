@@ -3,6 +3,8 @@ set -Eeuo pipefail
 umask 077
 cd "$(dirname "$(realpath "$0")")"
 ROOT="$PWD"
+RECOVER=0
+case "${1:-}" in "") ;; --recover-build-cache) RECOVER=1 ;; *) echo "Usage: bash setup.sh [--recover-build-cache]"; exit 2 ;; esac
 die(){ printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 info(){ printf '\n==> %s\n' "$*"; }
 trap 'printf "\nSetup stopped at line %s. Existing data and volumes were not removed.\n" "$LINENO" >&2' ERR
@@ -52,13 +54,30 @@ info "Checking CPU, RAM and Docker disk"
 getconf _NPROCESSORS_ONLN
 free -h
 docker_root=$("${D[@]}" info --format '{{.DockerRootDir}}')
-free_kb=$("${SUDO[@]}" df -Pk "$docker_root" | awk 'NR==2 {print $4}')
+free_storage_kb(){
+  local n v
+  n=$("${SUDO[@]}" df -Pk "$docker_root" | awk 'NR==2 {print $4}')
+  if "${SUDO[@]}" test -d /var/lib/containerd; then
+    v=$("${SUDO[@]}" df -Pk /var/lib/containerd | awk 'NR==2 {print $4}')
+    [ "$v" -ge "$n" ] || n="$v"
+  fi
+  printf '%s\n' "$n"
+}
+if [ "$RECOVER" = 1 ]; then
+  info "Removing unused Docker build cache (no containers or volumes)"
+  "${D[@]}" builder prune -f
+  if "${D[@]}" image inspect ollama/ollama:latest >/dev/null 2>&1 && [ -z "$("${D[@]}" ps -aq --filter ancestor=ollama/ollama:latest)" ]; then
+    info "Removing unused full Ollama image; CPU-only image will replace it"
+    "${D[@]}" image rm ollama/ollama:latest || true
+  fi
+fi
+free_kb=$(free_storage_kb)
 printf 'Available Docker storage: %s MiB\n' "$((free_kb / 1024))"
 if [ ! -f .env ]; then
   if "${D[@]}" volume ls --format '{{.Name}}' | grep -qx jobpilot_pgdata; then
     die "Existing JobPilot database volume found but this checkout has no .env. Use the original checkout/configuration; do not regenerate its credentials."
   fi
-  [ "$free_kb" -ge 10485760 ] || die "Fresh CPU installation needs at least 10 GiB free Docker storage (15+ GiB recommended)."
+  [ "$free_kb" -ge 7340032 ] || die "Fresh compact CPU installation requires at least 7 GiB free (10+ GiB recommended)."
   info "Generating private credentials and CPU configuration"
   python3 scripts/init_env.py
   python3 - <<'PY'
@@ -78,14 +97,23 @@ else
 fi
 chmod 600 .env
 "${C[@]}" config --quiet
-info "Building and starting CPU-only services"
-COMPOSE_PARALLEL_LIMIT=1 "${C[@]}" up -d --build --wait --wait-timeout 600
+info "Building shared backend image ONCE (no test-only Playwright)"
+[ "$(free_storage_kb)" -ge 1048576 ] || die "Insufficient free storage. Rerun with --recover-build-cache or free disk safely."
+COMPOSE_PARALLEL_LIMIT=1 "${C[@]}" build --build-arg INCLUDE_TEST_DEPS=0 backend
+info "Building frontend"
+COMPOSE_PARALLEL_LIMIT=1 "${C[@]}" build frontend
+info "Building compact CPU-only Ollama image"
+COMPOSE_PARALLEL_LIMIT=1 "${C[@]}" build ollama
+info "Starting prebuilt services and applying migrations"
+"${C[@]}" up -d --no-build --wait --wait-timeout 600
 info "Installing local Ollama models (existing models are reused)"
 for model in qwen3:4b bge-m3; do
   if ! "${C[@]}" exec -T ollama ollama list | awk 'NR>1 {print $1}' | grep -Fxq "$model"; then
     if ! "${C[@]}" exec -T ollama ollama list | awk 'NR>1 {print $1}' | grep -Fxq "$model:latest"; then
-      available=$("${SUDO[@]}" df -Pk "$docker_root" | awk 'NR==2 {print $4}')
-      [ "$available" -ge 4194304 ] || die "Less than 4 GiB free before model download. Free disk safely and rerun."
+      available=$(free_storage_kb)
+      need=3670016
+      [ "$model" != "bge-m3" ] || need=2097152
+      [ "$available" -ge "$need" ] || die "Insufficient storage for $model; existing services remain intact. Free space safely and rerun."
       "${C[@]}" exec -T ollama ollama pull "$model"
     fi
   fi

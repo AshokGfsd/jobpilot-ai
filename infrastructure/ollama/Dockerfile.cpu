@@ -1,0 +1,13 @@
+# CPU-only subset of the official Ollama Linux release. No third-party model image.
+FROM debian:bookworm-slim
+ARG TARGETARCH
+SHELL ["/bin/bash","-o","pipefail","-c"]
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl zstd libgomp1 libstdc++6 && rm -rf /var/lib/apt/lists/* \
+ && case "$TARGETARCH" in amd64|arm64) ;; *) echo "Unsupported CPU architecture"; exit 1;; esac \
+ && curl -fsSL --retry 3 "https://ollama.com/download/ollama-linux-$TARGETARCH.tar.zst" \
+ | tar --zstd -xf - -C /usr/local --exclude='*/lib/ollama/cuda*' --exclude='lib/ollama/cuda*' --exclude='*/lib/ollama/rocm*' --exclude='lib/ollama/rocm*' --exclude='*/lib/ollama/vulkan*' --exclude='lib/ollama/vulkan*' --exclude='*/lib/ollama/mlx*' --exclude='lib/ollama/mlx*' --exclude='*/lib/ollama/include' --exclude='lib/ollama/include' \
+ && /usr/local/bin/ollama --version
+ENV OLLAMA_HOST=0.0.0.0:11434 OLLAMA_NO_CLOUD=1
+EXPOSE 11434
+ENTRYPOINT ["/usr/local/bin/ollama"]
+CMD ["serve"]
