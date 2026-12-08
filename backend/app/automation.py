@@ -92,14 +92,15 @@ def queue(db, uid, action):
 
 
 def configure_online(db, uid, rule):
+    from .oauth_mcp import has_account
     disabled = set(db.scalars(select(Provider.name).where(Provider.user_id == uid, Provider.board == "disconnected")))
-    names = [name for name in ONLINE if enabled(name) and name not in disabled]
+    names = [name for name in ONLINE if (enabled(name) or has_account(db,uid,name)) and name not in disabled and (name != "TheirStack" or has_account(db,uid,name))]
     for name in names:
         row = db.scalar(select(Provider).where(Provider.user_id == uid, Provider.name == name))
         if row is None:
             db.add(Provider(user_id=uid, name=name, board="profile"))
     cfg = Rules(**rule.rules)
-    cfg.providers = list(dict.fromkeys([*[n for n in cfg.providers if n not in disabled and (n not in ONLINE or enabled(n))], *names]))
+    cfg.providers = list(dict.fromkeys([*[n for n in cfg.providers if n not in disabled and (n not in ONLINE or enabled(n) or has_account(db,uid,n))], *names]))
     if "discovery" not in cfg.actions:
         cfg.actions = [*cfg.actions, "discovery"]
     rule.rules = cfg.model_dump()
@@ -153,7 +154,8 @@ def status(user=Depends(current_user), db=Depends(get_db)):
 @router.put("/automation/rules")
 def update_rules(body: Rules, user=Depends(current_user), db=Depends(get_db)):
     from .external_mcp import SOURCES
-    if any(name in SOURCES and not enabled(name) for name in body.providers):
+    from .oauth_mcp import has_account
+    if any(name in SOURCES and not (enabled(name) or has_account(db,user.id,name)) for name in body.providers):
         raise HTTPException(422, "Selected MCP source requires authorization")
     rule = ensure_rule(db, user.id)
     rule.rules = body.model_dump()

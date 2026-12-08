@@ -204,13 +204,15 @@ def normalize_row(name,row):
         return None
     if isinstance(row.get("job"),dict):
         row = row["job"]
+    if isinstance(row.get("job_ad"),dict):
+        row = {**row,**row["job_ad"]}
     title = first(row,("title","jobTitle","job_title","position","name"))
     company = first(row,("company","companyName","company_name","employer","employer_name","organization","hiringOrganization","company_name_raw"))
     loc = first(row,("location","jobGeo","job_location","city","location_name","location_text","location_raw"))
-    url = canonical_url(first(row,("url","jobUrl","job_url","job_url_direct","apply_url","application_url","applyUrl","job_link","link","posting_url","jobPostingUrl","job_posting_url")))
+    url = canonical_url(first(row,("url","jobUrl","job_url","job_url_direct","apply_url","application_url","applyUrl","applicationLink","job_link","link","posting_url","jobPostingUrl","job_posting_url")))
     if not title or not company or not url:
         return None
-    description = plain(first(row,("description","jobDescription","job_description","description_html","description_text","jobDescriptionPlain","jobExcerpt","summary","snippet","description_excerpt")))
+    description = plain(first(row,("description","jobDescription","job_description","description_html","description_text","jobDescriptionPlain","jobExcerpt","excerpt","summary","snippet","description_excerpt")))
     details = {"provider_board":"profile","attribution":name,"discovery_method":"external_mcp",
                "portal_source":portal_label(url,name),"description_is_excerpt":True}
     if not description:
@@ -230,14 +232,16 @@ def normalize_row(name,row):
     if row.get("isRemote") is True or row.get("is_remote") is True or name in ("Jobicy","Himalayas"):
         details["work_mode"] = "Remote"
     restriction = first(row,("location_restriction","jobGeo","locationRestrictions","country"))
+    if isinstance(row.get("locationRestrictions"),list):
+        restriction = ", ".join(x for x in row["locationRestrictions"][:50] if isinstance(x,str))
     if restriction:
         details["location_restriction"] = restriction[:300]
     return {"title":title[:300],"company":company[:300],"location":loc[:300],"description":description[:30000],
             "url":url,"details":details}
 
 
-async def _run(name,search,probe=False):
-    endpoint,headers = connection(name)
+async def _run(name,search,probe=False,authorized=None):
+    endpoint,headers = authorized or connection(name)
     async with streamablehttp_client(endpoint,headers=headers,timeout=15) as (reader,writer,_):
         async with ClientSession(reader,writer) as session:
             await session.initialize()
@@ -259,12 +263,12 @@ async def _run(name,search,probe=False):
             return jobs
 
 
-def search_mcp(name,search=None,probe=False):
+def search_mcp(name,search=None,probe=False,authorized=None):
     from .online_jobs import search_terms
     search = search or {}
     terms = search_terms(rules={"preferred_roles":search.get("roles"),"preferred_locations":search.get("locations")})
     try:
-        return asyncio.run(asyncio.wait_for(_run(name,terms,probe),timeout=40))
+        return asyncio.run(asyncio.wait_for(_run(name,terms,probe,authorized),timeout=40))
     except ValueError:
         raise
     except Exception:

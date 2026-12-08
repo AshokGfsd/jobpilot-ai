@@ -16,6 +16,7 @@ from .db import get_db
 from .operations import Provider, utcnow
 from .online_jobs import ONLINE, available, fetch_online, search_terms, refresh_jobicy_status
 from .external_mcp import SOURCES, status as mcp_status, search_mcp
+from .oauth_mcp import OAUTH, account_state, has_account, account_connection, forget_account, ready as oauth_ready
 
 router = APIRouter()
 FEEDS = {
@@ -218,7 +219,7 @@ def sync(db, user_id, name):
     provider = db.scalar(select(Provider).where(Provider.user_id == user_id, Provider.name == name))
     if provider is not None and provider.board == "disconnected":
         return 0
-    if provider is None or not enabled(name):
+    if provider is None or not (enabled(name) or has_account(db,user_id,name)):
         raise ValueError("Configure a supported job board first")
     if name in {"Remotive", "Adzuna", *ONLINE} and provider.last_sync:
         last = provider.last_sync.replace(tzinfo=timezone.utc) if provider.last_sync.tzinfo is None else provider.last_sync
@@ -236,7 +237,8 @@ def sync(db, user_id, name):
         for board in BoardConfig(board=provider.board).board.split(","):
             try:
                 if name in SOURCES:
-                    postings = search_mcp(name, search)
+                    authorized = account_connection(user_id,name) if name in OAUTH else None
+                    postings = search_mcp(name, search, authorized=authorized)
                 elif os.getenv("MCP_URL"):
                     from .mcp_client import discover
                     postings = discover(name, board, search) if search else discover(name, board)
@@ -246,7 +248,9 @@ def sync(db, user_id, name):
                 jobs.extend(postings)
                 completed[board] = postings
                 successful_boards += 1
-            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+                if name in SOURCES:
+                    raise ValueError(str(exc)[:200]) from None
                 failed_boards.append(board)
         if failed_boards and not successful_boards:
             raise ValueError("No board could be synchronized")
@@ -269,8 +273,8 @@ def sync(db, user_id, name):
         provider.last_sync = utcnow()
         provider.error = ("Some boards failed: " + ", ".join(failed_boards))[:200] if failed_boards else "Jobicy status check unavailable; verify original listings" if status_error else None
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-        provider.error = "Sync failed. Check the board identifier and provider availability."
-        raise ValueError(provider.error) from exc
+        provider.error = str(exc)[:200] if name in SOURCES and isinstance(exc,ValueError) else "Sync failed. Check the board identifier and provider availability."
+        raise ValueError(provider.error) from None
     return len(jobs)
 
 
@@ -278,9 +282,11 @@ def sync(db, user_id, name):
 def providers(user=Depends(current_user), db=Depends(get_db)):
     rows = {p.name: p for p in db.scalars(select(Provider).where(Provider.user_id == user.id))}
     return [{"name": name, **(mcp_status(name) if name in SOURCES else {}),
-            "connection_state": ("blocked" if not enabled(name) else "disconnected" if name not in rows or rows[name].board == "disconnected" else "error" if rows[name].error else "connected" if rows[name].last_sync else "awaiting_sync"), "capability": (("Authorized discovery only" if name in rows else
+            "oauth_supported": name in OAUTH, "oauth_ready": name in OAUTH and oauth_ready(),
+            "oauth_state": account_state(db,user.id,name),
+            "connection_state": ("blocked" if not (enabled(name) or has_account(db,user.id,name)) else "disconnected" if name not in rows or rows[name].board == "disconnected" else "error" if rows[name].error else "connected" if rows[name].last_sync else "awaiting_sync"), "capability": (("Authorized discovery only" if name in rows else
             "Not configured") if enabled(name) else ("Manual application only" if name in {"LinkedIn","Indeed","Naukri","Foundit"} else "Administrator opt-in required")) if name in FEEDS else "Manual application only",
-            "supports_feed": enabled(name), "board": rows[name].board if name in rows and rows[name].board != "disconnected" else None,
+            "supports_feed": enabled(name) or has_account(db,user.id,name), "board": rows[name].board if name in rows and rows[name].board != "disconnected" else None,
             "last_sync": rows[name].last_sync if name in rows else None,
             "error": rows[name].error if name in rows else None} for name in (*FEEDS, *MANUAL)]
 
@@ -290,7 +296,7 @@ def connect_source(name: str, user=Depends(current_user), db=Depends(get_db)):
     from .automation import ensure_rule, Rules, queue
     if name not in SOURCES:
         raise HTTPException(404, "Unknown MCP source")
-    if not enabled(name):
+    if not (enabled(name) or has_account(db,user.id,name)):
         raise HTTPException(409, mcp_status(name)["mcp_status"])
     rule = ensure_rule(db, user.id)
     if rule.state in ("paused", "emergency-stop"):
@@ -332,6 +338,7 @@ def disconnect_source(name: str, user=Depends(current_user), db=Depends(get_db))
         row.error = None
     cfg = Rules(**rule.rules)
     cfg.providers = [n for n in cfg.providers if n != name]
+    forget_account(db,user.id,name)
     rule.rules = cfg.model_dump()
     db.commit()
     return {"state":"disconnected", "saved_jobs_retained":True}

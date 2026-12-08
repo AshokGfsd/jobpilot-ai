@@ -52,6 +52,7 @@ x-data-env: &data-env
   ADZUNA_SEARCH: ${ADZUNA_SEARCH:-software developer}
   MCP_URL: http://mcp-server:8001/mcp
   MCP_TOKEN: ${MCP_TOKEN:?Generate .env first}
+  MCP_OAUTH_VAULT_KEY: ${MCP_OAUTH_VAULT_KEY:-${JWT_SECRET:?Generate .env first}}
   REDIS_URL: redis://redis:6379/0
   INFERENCE_LOCK_REDIS_URL: ${INFERENCE_LOCK_REDIS_URL:-}
   AUTO_MEMORY_INDEX: ${AUTO_MEMORY_INDEX:-0}
@@ -143,6 +144,7 @@ services:
       JOBPILOT_PASSWORD: ${JOBPILOT_PASSWORD:?Generate .env first}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       JOBPILOT_PUBLIC_ORIGIN: ${JOBPILOT_PUBLIC_ORIGIN:-}
+    command: ["uvicorn","app.main:app","--host","0.0.0.0","--port","8000","--no-access-log"]
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck:

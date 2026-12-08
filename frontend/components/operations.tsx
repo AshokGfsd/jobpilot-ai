@@ -8,10 +8,12 @@ import {templates,templateLabel} from "./career";
 import {Head,Empty,Facts,Field,Load,useData,useAction} from "./shared";
 import {Button} from "./ui/button";
 
-interface Provider {name:string;board:string|null;capability:string;supports_feed:boolean;error?:string;last_sync?:string;kind?:string;documentation?:string;mcp_status?:string;connection_state?:string}
+interface Provider {name:string;board:string|null;capability:string;supports_feed:boolean;error?:string;last_sync?:string;kind?:string;documentation?:string;mcp_status?:string;connection_state?:string;oauth_supported?:boolean;oauth_ready?:boolean;oauth_state?:string|null}
 
 export function Providers(){
-  const res=useData<Provider[]>("/providers");return <><Head title="Job source connections" subtitle="Connect official public MCP sources in one click. Search-only access; no account passwords are collected. Other sources require their documented authorization."/><Load resource={res}>{items=>items.length?<div className="provider-grid">{items.map(p=><ProviderCard key={p.name} p={p} reload={res.reload}/>)}</div>:<Empty title="No job providers available" href="/jobs/import" action="Import a job">Import a job posting directly while provider feeds are unavailable.</Empty>}</Load></>;
+  const res=useData<Provider[]>("/providers");const [notice,setNotice]=useState("");
+  useEffect(()=>{const value=new URLSearchParams(window.location.search).get("oauth");if(value){setNotice(value==="connected"?"Account authorized. Discovery will verify job access.":value==="denied"?"Authorization cancelled.":"Authorization did not complete. Reconnect from the source card.");window.history.replaceState(null,"",window.location.pathname);}},[]);
+  return <><Head title="Job source connections" subtitle="Connect official public MCP sources in one click. Search-only access; no account passwords are collected. Other sources require their documented authorization."/><div className="toolbar"><Button variant="outline" onClick={res.reload}><RefreshCw size={15}/>Refresh connections</Button></div>{notice&&<p role="status" className="feedback">{notice}</p>}<Load resource={res}>{items=>items.length?<div className="provider-grid">{items.map(p=><ProviderCard key={p.name} p={p} reload={res.reload}/>)}</div>:<Empty title="No job providers available" href="/jobs/import" action="Import a job">Import a job posting directly while provider feeds are unavailable.</Empty>}</Load></>;
 }
 
 function ProviderCard({p,reload}:{p:Provider,reload:()=>void}){
@@ -24,16 +26,21 @@ function ProviderCard({p,reload}:{p:Provider,reload:()=>void}){
 function McpSourceCard({p,reload}:{p:Provider;reload:()=>void}){
   const act=useAction();
   const connected=Boolean(p.board);
+  const signedIn=p.oauth_state==="authorized";
+  const login=()=>void act.run(async()=>{const r=await api<{authorization_url:string}>("/oauth/"+encodeURIComponent(p.name)+"/start","POST");window.location.assign(r.authorization_url);});
   const path="/providers/"+encodeURIComponent(p.name);
   const state=p.connection_state==="connected"?"Connected":p.connection_state==="awaiting_sync"?"Awaiting first sync":p.connection_state==="error"?"Needs attention":p.connection_state==="blocked"?"Authorization required":"Not connected";
   const action=(op:string)=>void act.run(async()=>{await api(path+"/"+op,"POST");reload();},op==="disconnect"?"Disconnected. Saved jobs retained.":"Discovery queued. Check last sync for live verification.");
   return <article className="panel"><div className="panel-title"><h2>{p.name}</h2><span className="pill">{state}</span></div>
     <p>{p.kind==="public"?"Official MCP · No login required":p.kind==="restricted"?"Official MCP · Supported client only":p.kind==="key"?"Official MCP · API-key authorization":"Community MCP · Authorized hosting required"}</p>
-    <p className="muted">{p.mcp_status}</p>
+    <p className="muted">{signedIn?"Account authorized · Search access verified on synchronization":p.mcp_status}</p>
+    {p.oauth_supported&&<p className="muted">{signedIn?"Signed in":p.oauth_state==="pending"?"Login pending":p.oauth_state==="expired"||p.oauth_state==="error"?"Reconnect account":"Account login available"}{p.name==="TheirStack"||p.name==="Headcount Labs"?" · Authenticated searches may use your account credits.":""}</p>}
     <div className="toolbar">
-      {p.supports_feed&&!connected&&<Button disabled={act.busy} onClick={()=>action("connect")}>Connect & start discovery</Button>}
+      {p.oauth_supported&&!signedIn&&<Button disabled={act.busy||!p.oauth_ready} onClick={login}>{p.oauth_state==="expired"||p.oauth_state==="error"?"Reconnect account":"Sign in & authorize"}</Button>}
+      {p.oauth_supported&&!p.oauth_ready&&<p className="muted">Configure the trusted HTTPS workspace URL to enable browser login.</p>}
+      {p.supports_feed&&!connected&&<Button disabled={act.busy} onClick={()=>action("connect")}>{p.oauth_supported?"Connect without login":"Connect & start discovery"}</Button>}
       {p.supports_feed&&connected&&<Button disabled={act.busy} onClick={()=>action("connect")}><RefreshCw size={14}/>Queue discovery</Button>}
-      {connected&&<Button variant="outline" disabled={act.busy} onClick={()=>action("disconnect")}>Disconnect</Button>}
+      {(connected||signedIn||p.oauth_state==="pending"||p.oauth_state==="error"||p.oauth_state==="expired")&&<Button variant="outline" disabled={act.busy} onClick={()=>action("disconnect")}>Disconnect</Button>}
       {p.documentation&&<a className="text-link" href={p.documentation} target="_blank" rel="noreferrer">Authorization guide</a>}
     </div>
     <small>Last successful sync: {date(p.last_sync)}</small>{p.error&&<p className="feedback error">{p.error}</p>}{act.feedback}
