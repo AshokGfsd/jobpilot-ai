@@ -99,7 +99,7 @@ def normalize(name, board, item):
     elif name == "Remotive":
         title, body, url = item.get("title"), item.get("description"), item.get("url")
         location = item.get("candidate_required_location")
-        if not isinstance(url, str) or urlsplit(url).hostname not in {"remotive.com", "www.remotive.com"}:
+        if not isinstance(url, str):
             return None
     elif name == "Adzuna":
         title, body, url = item.get("title"), item.get("description"), item.get("redirect_url")
@@ -116,6 +116,8 @@ def normalize(name, board, item):
     except ValueError:
         return None
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        return None
+    if name == "Remotive" and parsed.hostname not in {"remotive.com", "www.remotive.com"}:
         return None
     clean_title = title.strip()[:300]
     company = item.get("companyName")
@@ -154,7 +156,7 @@ def normalize(name, board, item):
             details["salary_text"] = "Salary range supplied by source; verify currency and period at listing"
     details = {k: v for k, v in details.items() if v is not None}
     return {"title": clean_title, "company": clean_company,
-            "description": plain(body if isinstance(body, str) else ""), "url": url, "location": clean_location,
+            "description": plain(body if isinstance(body, str) else ""), "url": parsed._replace(fragment="").geturl(), "location": clean_location,
             "details": details}
 
 

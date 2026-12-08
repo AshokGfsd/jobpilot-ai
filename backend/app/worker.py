@@ -211,9 +211,21 @@ def _submit_one(uid, rid, job_id, submission_adapter):
         run = db.get(AutomationRun, rid, with_for_update=True)
         record = db.get(Application, app_id, with_for_update=True)
         current = latest_profile(db, uid)
+        current_job = db.scalar(select(Job).where(Job.user_id == uid, Job.id == job.id))
+        current_resume = db.scalar(select(Resume).where(Resume.user_id == uid, Resume.id == resume.id))
+        current_match = db.scalar(select(JobMatch).where(JobMatch.user_id == uid, JobMatch.job_id == job.id,
+                                                        JobMatch.profile_version_id == profile.id))
+        live_cfg = Rules(**rule.rules) if rule else None
         if (not rule or rule.state != "running" or not run or run.status != "running"
                 or not record or record.status != "submitting" or not current or current.id != profile.id
-                or Rules(**rule.rules).mode != "automatic"):
+                or live_cfg.mode != "automatic" or not current_job or not current_resume or not current_resume.approved
+                or current_job.details.get("job_revision", 0) != job.details.get("job_revision", 0)
+                or current_job.details.get("feed_status") == "not_seen" or current_job.details.get("is_closed") is True
+                or current_resume.data != resume.data or not current_match or current_match.score < live_cfg.minimum_score
+                or current_match.data.get("evidence_coverage", 0) < 60
+                or (current_match.data.get("eligibility") or {}).get("automatic_submission_eligible") is not True
+                or not job_selected(current_job, live_cfg) or not submission_adapter.supports(current_job)
+                or not (live_cfg.start_hour <= utcnow().astimezone(ZoneInfo(live_cfg.timezone)).hour < live_cfg.end_hour)):
             if record and record.status == "submitting":
                 app_event(db, record, "manual_action_required", "Submission cancelled before provider request")
             return "stop", 0
@@ -377,6 +389,11 @@ def advance(uid, submission_adapter=None):
         run.status, run.updated_at = "running", utcnow()
     current_key = None
     try:
+        configured = False
+        if action == "applications" and cfg.mode == "automatic" and submission_adapter is None:
+            from .submission_gateway import configured_adapter
+            submission_adapter = configured_adapter()
+            configured = submission_adapter is not None
         with SessionLocal() as db:
             model = Application if action == "interviews" else Job
             keys = cfg.providers if action == "discovery" else list(db.scalars(select(model.id).where(model.user_id == uid)))
@@ -406,6 +423,16 @@ def advance(uid, submission_adapter=None):
                 count += delta
                 if flow == "stop":
                     return
+                # Unsubmitted jobs still enter the ordinary review workflow with the configured adapter.
+                if configured and not delta:
+                    with SessionLocal.begin() as db:
+                        live_run = db.get(AutomationRun, rid, with_for_update=True)
+                        live_rule = rule_for(db, uid)
+                        if not live_run or live_run.status != "running" or not live_rule or live_rule.state != "running":
+                            return
+                        candidate = owned(db, Job, uid, key)
+                        if job_selected(candidate, cfg):
+                            count += prepare_packet(db, uid, candidate, cfg)
         else:
             discovery_failed = False
             for key in keys:

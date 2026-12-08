@@ -92,7 +92,9 @@ def import_job(db, user_id, job, source="manual"):
     duplicates = [Job.fingerprint == fingerprint]
     if job.url:
         duplicates.append(Job.url == job.url)
-    existing = db.scalar(select(Job).where(Job.user_id == user_id, or_(*duplicates)).order_by(Job.id).limit(1))
+    existing = db.scalar(select(Job).where(Job.user_id == user_id, Job.url == job.url)) if job.url else None
+    if existing is None:
+        existing = db.scalar(select(Job).where(Job.user_id == user_id, Job.fingerprint == fingerprint).limit(1))
     feed_board = values["details"].get("provider_board") if source not in {"manual", "email"} else None
     if feed_board:
         values["details"] = {**values["details"], "feed_status": "listed",
@@ -101,9 +103,18 @@ def import_job(db, user_id, job, source="manual"):
         # Only the owning feed may refresh a posting. Other feeds/manual imports remain distinct sources.
         if feed_board and existing.source == source and existing.url == job.url and (
                 existing.details.get("provider_board") in (None, feed_board)):
-            stable_fields = ("title", "company", "description", "location", "skills")
+            stable_fields = ("title", "description", "location", "skills")
             incoming = values["details"]
             old_details = existing.details or {}
+            # A company identity change requires manual review rather than silently reassigning a historical job.
+            if existing.company != values["company"]:
+                existing.details = {**old_details, "feed_status": "not_seen", "identity_conflict": True}
+                return existing
+            collision = db.scalar(select(Job.id).where(Job.user_id == user_id, Job.id != existing.id,
+                                                        Job.fingerprint == fingerprint).limit(1))
+            if collision:
+                existing.details = {**old_details, "feed_status": "not_seen", "identity_conflict": True}
+                return existing
             ignored = {"feed_status", "last_seen_at", "job_revision", "updated_at"}
             changed = (any(getattr(existing, k) != values[k] for k in stable_fields)
                        or {k: v for k, v in incoming.items() if k not in ignored}
@@ -116,7 +127,7 @@ def import_job(db, user_id, job, source="manual"):
                 incoming["job_revision"] = int(old_details.get("job_revision", 0)) + 1
                 for key in ("title", "description", "location", "skills"):
                     setattr(existing, key, values[key])
-                # Company identity is part of the historical job; never silently change it.
+                existing.fingerprint = fingerprint
                 db.execute(delete(JobMatch).where(JobMatch.job_id == existing.id))
                 from .memory import JobEmbedding
                 db.execute(delete(JobEmbedding).where(JobEmbedding.job_id == existing.id))

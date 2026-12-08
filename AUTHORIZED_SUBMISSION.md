@@ -1,0 +1,7 @@
+# Employer-authorized submission gateway
+
+Disabled by default. This adapter is not an official Greenhouse, Lever, or Ashby application API and is not a bot for LinkedIn, Indeed or Naukri. It is a contract for an employer-authorized gateway you already control or have explicit permission to use. Obtain written permission and verify its endpoint, authentication, idempotency and receipt semantics before enabling. No real endpoint has been configured or tested.
+
+Set SUBMISSION_GATEWAY_ENABLED=1, SUBMISSION_GATEWAY_URL (exact HTTPS endpoint), SUBMISSION_GATEWAY_TOKEN (worker-only secret), and SUBMISSION_GATEWAY_SCOPES (JSON array of objects containing source, board, company, job_url, external_job_id, permission_id, expires_at with timezone). Scopes must be exact employer postings with unexpired permission. Enable automatic mode only after the owner authorizes application submission. Existing score, eligibility, profile, resume, screening, daily limit, duplicates and emergency-stop gates still apply. A request sends only approved resume text and matched screening answers. The trusted gateway must enforce idempotency and return status=accepted, verified=true, matching idempotency_key/external_job_id/permission_id and receipt_id. It must not report acceptance for a preview or failed application.
+
+Ambiguous replies are marked unverified; never blindly retry. An already transmitted request cannot be recalled. Existing prepared records continue to use the manual approval path. Tests use in-process HTTP mock transport and do not submit any real application.
