@@ -1071,7 +1071,7 @@ textarea {
 
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 0.9rem 1rem;
 }
 
@@ -1589,4 +1589,28 @@ details.panel > summary {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
+}
+
+
+/* Long imported text and compact devices must not expand the workspace. */
+.field, .toolbar > *, .page-head > div, .panel-title > div, .main-area, .canvas, .panel {
+  min-width: 0;
+}
+.field input, .field select, .field textarea, .toolbar > input, .toolbar > select {
+  max-width: 100%;
+}
+.button {
+  min-height: 36px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.button svg { flex-shrink: 0; }
+@media (max-width: 600px) {
+  .toolbar > input { min-width: 0; }
+  .toolbar > select { flex: 1 1 150px; }
+  .toolbar > .field { flex: 1 1 100%; }
+  .topbar .crumb, .topbar > svg { display: none; }
+  .topbar > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .button { min-height: 42px; }
 }

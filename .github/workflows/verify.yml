@@ -4,6 +4,11 @@ on:
     branches: ["chatgpt/jobpilot-hardening"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      live_model_smoke:
+        description: "Pull CPU models and run synthetic live inference smoke test"
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -44,6 +49,13 @@ jobs:
           cd frontend
           npx playwright install --with-deps chromium
           E2E_PASSWORD="$JOBPILOT_PASSWORD" PLAYWRIGHT_BASE_URL=http://127.0.0.1:8080 npm run test:e2e
+      - name: Upload synthetic responsive screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: responsive-ui-audit
+          path: frontend/test-results/**/ui-*.png
+          if-no-files-found: ignore
       - name: Frontend production dependency audit
         working-directory: frontend
         run: npm audit --omit=dev --audit-level=high
@@ -58,6 +70,8 @@ jobs:
             after=$(docker compose exec -T postgres psql -U jobpilot -d jobpilot_restore_ci -Atc "SELECT count(*) FROM $table")
             test "$before" = "$after"
           done
+      - name: Tracked source hygiene
+        run: python3 scripts/verify_source.py
       - name: Package source archive
         run: git archive --format=zip --prefix=jobpilot-ai/ -o jobpilot-ai.zip HEAD
       - uses: actions/upload-artifact@v4
@@ -83,3 +97,26 @@ jobs:
         run: |
           python3 -m pip install pip-audit
           python3 -m pip_audit -r backend/requirements.lock --no-deps --disable-pip
+
+  live-model-smoke:
+    if: github.event_name == 'workflow_dispatch' && inputs.live_model_smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start CPU candidate stack
+        run: |
+          python3 scripts/init_env.py
+          docker compose -f docker-compose.yml -f docker-compose.low-resource.yml up -d --build --wait
+          docker compose exec -T ollama ollama pull qwen3:4b
+          docker compose exec -T ollama ollama pull bge-m3
+      - name: Synthetic real model benchmark
+        run: sh scripts/benchmark.sh > benchmark-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-model-benchmark
+          path: benchmark-report.txt
+      - name: Cleanup isolated stack
+        if: always()
+        run: docker compose down -v --remove-orphans

@@ -20,3 +20,5 @@ Added owner-reviewed AI paraphrasing workflow and editable imported posting flow
 Previous revision 4082cd3 CI 47965956170 completed successfully, including full npm/Python audit, backend/frontend/E2E, backup/restore. New gateway and refresh changes require new CI; test transport is mocked, no real applications sent.
 
 New revision adds interview history persistence and bounded generation, plus MCP transport regression checks. Latest CI not yet verified.
+
+Added responsive screenshot/geometry regression suite, source hygiene check, optional live CPU model CI job and target-host benchmark script. New CI required; no claim of target-host measurement.
