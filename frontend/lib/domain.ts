@@ -44,6 +44,7 @@ export interface Application {
   cover_letter?: string;
   attempts?: Values[];
   interview?: InterviewPack | null;
+  interview_sessions?: Array<{pack_id:string;created_at:string;count:number;language?:string;profile_version?:number}>;
   created_at: string;
   updated_at?: string;
   screening_answers?: unknown;

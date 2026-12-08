@@ -18,3 +18,5 @@ Added version-scoped semantic evidence retrieval and current job embedding cachi
 Added owner-reviewed AI paraphrasing workflow and editable imported posting flow, with source binding, profile versioning and stale-match invalidation. New source requires its own CI.
 
 Previous revision 4082cd3 CI 47965956170 completed successfully, including full npm/Python audit, backend/frontend/E2E, backup/restore. New gateway and refresh changes require new CI; test transport is mocked, no real applications sent.
+
+New revision adds interview history persistence and bounded generation, plus MCP transport regression checks. Latest CI not yet verified.

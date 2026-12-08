@@ -53,7 +53,7 @@ jobs:
           dump=$(find backups -name "*.dump" -type f | head -n 1)
           test -n "$dump"
           sh scripts/restore.sh "$dump" jobpilot_restore_ci
-          for table in users jobs generated_resumes applications profile_versions notification_deliveries; do
+          for table in users jobs generated_resumes applications profile_versions notification_deliveries interview_sessions; do
             before=$(docker compose exec -T postgres psql -U jobpilot -d jobpilot -Atc "SELECT count(*) FROM $table")
             after=$(docker compose exec -T postgres psql -U jobpilot -d jobpilot_restore_ci -Atc "SELECT count(*) FROM $table")
             test "$before" = "$after"

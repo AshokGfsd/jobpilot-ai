@@ -418,6 +418,19 @@ def test_mcp_loopback_http_auth_tools_and_prompt_injection(env, mcp_loopback, mo
 
     monkeypatch.setattr(interview, "structured", fake_structured)
 
+    # Production career routes use the same authenticated HTTP transport, not direct tool calls.
+    settings = {"use_models": False}
+    matched = mcp_client.workflow("match_career_job", {"profile": profile_snapshot, "job": job_payload, "settings": settings})
+    assert "Python" in matched["matched_skills"]
+    draft = mcp_client.workflow("generate_career_resume", {"profile": profile_snapshot, "job": job_payload,
+                              "template": "software-engineer", "pages": 2, "settings": settings})
+    assert draft["validation"]["valid"] is True
+    pack = mcp_client.workflow("generate_career_interview", {"profile": profile_snapshot, "job": job_payload,
+                               "submitted_resume": draft, "language": "en", "settings": settings})
+    assert len(pack["questions"]) == 5
+    with pytest.raises(ValueError, match="Unsupported workflow tool"):
+        mcp_client.workflow("submit_authorized_application", {})
+
     async def call_tools():
         async with httpx.AsyncClient(headers={"Authorization": "Bearer wrong-token-000000000000000000000"}) as bad_http:
             with pytest.raises(Exception):

@@ -151,6 +151,14 @@ class InterviewAnswer(Owned, Base):
     result: Mapped[dict] = mapped_column(JSON)
 
 
+class InterviewSession(Owned, Base):
+    __tablename__ = "interview_sessions"
+    __table_args__ = (UniqueConstraint("application_id", "pack_id"),)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    pack_id: Mapped[str] = mapped_column(String(64))
+    pack: Mapped[dict] = mapped_column(JSON)
+
+
 class Setting(Owned, Base):
     __tablename__ = "settings"
     __table_args__ = (UniqueConstraint("user_id"),)

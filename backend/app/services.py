@@ -297,6 +297,23 @@ def app_event(db, app, status, message):
     audit(db, app.user_id, "application." + status, app.id)
 
 
+def preserve_interview_pack(db, item):
+    from uuid import uuid4
+    from .models import InterviewSession
+    if not item.interview or not item.interview.get("questions"):
+        return
+    pack = {**item.interview}
+    pack.setdefault("pack_id", uuid4().hex)
+    item.interview = pack
+    existing = db.scalar(select(InterviewSession.id).where(
+        InterviewSession.application_id == item.id, InterviewSession.user_id == item.user_id,
+        InterviewSession.pack_id == pack["pack_id"]))
+    if not existing:
+        db.add(InterviewSession(user_id=item.user_id, application_id=item.id,
+                                pack_id=pack["pack_id"], pack=pack))
+        db.flush()
+
+
 def application_json(db, item, detail=True):
     resume = owned(db, Resume, item.user_id, item.resume_id)
     job = owned(db, Job, item.user_id, item.job_id)
@@ -307,6 +324,12 @@ def application_json(db, item, detail=True):
              "confirmation_source": item.snapshot.get("confirmation_source", "legacy_unverified"),
              "screening_review_required": item.snapshot.get("screening_review_required", False)}
     if detail:
+        from .models import InterviewSession
+        sessions = db.scalars(select(InterviewSession).where(InterviewSession.application_id == item.id,
+                             InterviewSession.user_id == item.user_id).order_by(InterviewSession.id.desc()).limit(100)).all()
+        data["interview_sessions"] = [{"pack_id": row.pack_id, "created_at": row.created_at,
+            "language": row.pack.get("language"), "count": len(row.pack.get("questions", [])),
+            "profile_version": row.pack.get("profile_version")} for row in sessions]
         events = db.scalars(select(ApplicationEvent).where(ApplicationEvent.application_id == item.id,
                             ApplicationEvent.user_id == item.user_id).order_by(ApplicationEvent.id)).all()
         attempts = db.scalars(select(InterviewAnswer).where(InterviewAnswer.application_id == item.id,

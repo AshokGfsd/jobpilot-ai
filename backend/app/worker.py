@@ -348,7 +348,9 @@ def process_one(db, uid, action, key, cfg):
             settings=settings,
         )
         from uuid import uuid4
+        from .services import preserve_interview_pack
         application.interview = {**result, "profile_version": profile.version, "resume_id": resume.id, "pack_id": uuid4().hex}
+        preserve_interview_pack(db, application)
         audit(db, uid, "interview.generated", application.id)
         return 1
     job = owned(db, Job, uid, key)

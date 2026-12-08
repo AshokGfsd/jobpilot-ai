@@ -160,6 +160,22 @@ def interview_pack(application_id: int, user: User = user_dep, db: Session = db_
     return owned(db, Application, user.id, application_id).interview
 
 
+@router.post("/applications/{application_id}/interview/sessions/{pack_id}/activate")
+def activate_interview_session(application_id: int, pack_id: str, user: User = user_dep, db: Session = db_dep):
+    from .models import InterviewSession
+    from .services import preserve_interview_pack
+    item = owned(db, Application, user.id, application_id, lock=True)
+    row = db.scalar(select(InterviewSession).where(InterviewSession.application_id == item.id,
+                     InterviewSession.user_id == user.id, InterviewSession.pack_id == pack_id))
+    if not row:
+        raise HTTPException(404, "Interview session not found")
+    preserve_interview_pack(db, item)
+    item.interview = dict(row.pack)
+    audit(db, user.id, "interview.session_activated", item.id)
+    db.commit()
+    return item.interview
+
+
 @router.post("/applications/{application_id}/interview")
 def generate_interview(application_id: int, body: InterviewInput, user: User = user_dep, db: Session = db_dep):
     item = owned(db, Application, user.id, application_id, lock=True)
@@ -181,7 +197,8 @@ def generate_interview(application_id: int, body: InterviewInput, user: User = u
                 "submitted_resume": resume.data, "language": body.language,
                 "settings": mcp_client.model_settings(settings)})
             questions = result.get("questions", [])
-            if ({q.get("category") for q in questions} != {"hr", "technical", "coding", "project", "managerial"}
+            from .interview import required_categories
+            if ({q.get("category") for q in questions} != set(required_categories(body.question_count))
                     or not 5 <= len(questions) <= 15
                     or (body.question_count and len(questions) != body.question_count)):
                 raise ValueError("Incomplete interview pack")
@@ -191,8 +208,11 @@ def generate_interview(application_id: int, body: InterviewInput, user: User = u
             result["execution_path"] = "local_fallback"
     else:
         result = intelligence.prepare_interview(current.data, selected_job, resume.data, body.language, settings)
+    from .services import preserve_interview_pack
+    preserve_interview_pack(db, item)
     item.interview = {**result, "profile_version": current.version, "resume_id": resume.id,
                       "pack_id": uuid4().hex}
+    preserve_interview_pack(db, item)
     audit(db, user.id, "interview.generated", item.id)
     db.commit()
     return item.interview
