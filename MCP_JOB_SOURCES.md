@@ -1,0 +1,15 @@
+# External MCP job sources
+
+Twelve selected connectors are registered. Six official read-only public servers use fixed endpoints. TheirStack supports OAuth and a documented API key alternative; the latter is supported by the discovery worker. Indeed is deliberately blocked: its current official documentation limits the MCP server to Claude connectors. We do not spoof a Claude client or reuse another application's OAuth tokens.
+
+Community candidates (LinkedIn, Naukri, Foundit, JobSpy) are separately hosted and require documented permission, HTTPS Streamable HTTP endpoints and bearer authentication. JobPilot does not install or execute unreviewed scraping code, import cookies, bypass challenges, or call write tools. JobSpy's legacy SSE/stdio server needs a separately authorized compatible HTTP bridge; one is not bundled. Foundit's community server requires an authorized Apify account. No community integration is claimed live.
+
+Run bash setup.sh, then use Job Discovery / Sources. The worker validates the live search tool's input schema against allowlisted arguments, accepts structured JSON jobs, and keeps descriptions marked incomplete pending verification. A source failure cannot erase results of another provider. Existing URL and content deduplication apply; recognized tracking parameters are removed from external MCP URLs. A live connection needs a target-host smoke test.
+
+Schema-only probe (run privately; no applications or job searches):
+
+    docker compose exec -T celery-worker python -m app.mcp_probe
+
+Public endpoints are enabled by default; set SOURCE_MCP_ENABLED=0 in .env to disable. TheirStack key mode requires THEIRSTACK_MCP_ENABLED=1 and THEIRSTACK_API_KEY. Community mode requires SOURCE_MCP_ENABLED=1, SOURCE_MCP_URL, SOURCE_MCP_TOKEN and SOURCE_MCP_PERMISSION_REF in private .env. Do not paste secrets into chat or commit them. Rerun setup.sh after configuration.
+
+Official references: https://docs.indeed.com/mcp , https://mcp.youth4work.com/docs , https://himalayas.app/docs/remote-jobs-mcp , https://jobicy.com/agents , https://www.dice.com/mcp-server , https://headcountlabs.com/docs/mcp-tools/ , https://theirstack.com/en/docs/cli . Workable's candidate MCP is separate from its recruiter MCP.

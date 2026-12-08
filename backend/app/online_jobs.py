@@ -4,12 +4,14 @@ import os
 import re
 from urllib.parse import urlsplit, quote
 
-ONLINE = ("Jobicy", "Jooble", "Google Jobs")
+from .external_mcp import SOURCES, is_enabled
+
+ONLINE = tuple(dict.fromkeys((*SOURCES, "Jooble", "Google Jobs")))
 
 
 def available(name):
-    if name == "Jobicy":
-        return os.getenv("JOBICY_ENABLED", "1") == "1"
+    if name in SOURCES:
+        return is_enabled(name) and (name != "Jobicy" or os.getenv("JOBICY_ENABLED", "1") == "1")
     if name == "Jooble":
         return os.getenv("JOOBLE_ENABLED") == "1" and bool(os.getenv("JOOBLE_API_KEY"))
     if name == "Google Jobs":

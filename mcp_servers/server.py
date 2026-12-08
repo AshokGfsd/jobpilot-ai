@@ -27,7 +27,7 @@ class Snapshot(BaseModel):
 
 
 class Board(BaseModel):
-    provider: Literal["Greenhouse","Lever","Ashby","Remotive","Adzuna","Jobicy","Jooble","Google Jobs"]
+    provider: Literal["Greenhouse","Lever","Ashby","Remotive","Adzuna","Jobicy","Jooble","Google Jobs","Indeed","Youth4work","Workable","Himalayas","Dice","Headcount Labs","LinkedIn","Naukri","TheirStack","Foundit","JobSpy"]
     board: str = Field(pattern=SLUG)
     search: dict[str, list[str]] | None = None
 

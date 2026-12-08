@@ -19,7 +19,7 @@ WORK = ("discovery", "matching", "resumes", "interviews", "applications")
 class Rules(BaseModel):
     model_config = ConfigDict(extra="forbid")
     interval_hours: int = Field(6, ge=1, le=168)
-    providers: list[str] = Field(default_factory=list, max_length=8)
+    providers: list[str] = Field(default_factory=list, max_length=20)
     minimum_score: int = Field(85, ge=0, le=100)
     daily_limit: int = Field(5, ge=0, le=100)
     mode: Literal["approval", "manual", "automatic"] = "approval"
@@ -36,7 +36,7 @@ class Rules(BaseModel):
     @field_validator("providers")
     @classmethod
     def allowed_providers(cls, value):
-        if any(name not in FEEDS for name in value):
+        if any(name not in FEEDS or (name == "LinkedIn" and not enabled(name)) for name in value):
             raise ValueError("Only configured discovery feeds can be scheduled")
         return list(dict.fromkeys(value))
 
@@ -92,13 +92,14 @@ def queue(db, uid, action):
 
 
 def configure_online(db, uid, rule):
-    names = [name for name in ONLINE if enabled(name)]
+    disabled = set(db.scalars(select(Provider.name).where(Provider.user_id == uid, Provider.board == "disconnected")))
+    names = [name for name in ONLINE if enabled(name) and name not in disabled]
     for name in names:
         row = db.scalar(select(Provider).where(Provider.user_id == uid, Provider.name == name))
         if row is None:
             db.add(Provider(user_id=uid, name=name, board="profile"))
     cfg = Rules(**rule.rules)
-    cfg.providers = list(dict.fromkeys([*cfg.providers, *names]))
+    cfg.providers = list(dict.fromkeys([*[n for n in cfg.providers if n not in disabled and (n not in ONLINE or enabled(n))], *names]))
     if "discovery" not in cfg.actions:
         cfg.actions = [*cfg.actions, "discovery"]
     rule.rules = cfg.model_dump()

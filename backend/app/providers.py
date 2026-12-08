@@ -15,6 +15,7 @@ from .auth import current_user
 from .db import get_db
 from .operations import Provider, utcnow
 from .online_jobs import ONLINE, available, fetch_online, search_terms, refresh_jobicy_status
+from .external_mcp import SOURCES, status as mcp_status, search_mcp
 
 router = APIRouter()
 FEEDS = {
@@ -27,7 +28,8 @@ FEEDS = {
     "Jooble": "https://jooble.org/api/",
     "Google Jobs": "https://serpapi.com/search.json",
 }
-MANUAL = ("LinkedIn", "Indeed", "Naukri", "Foundit", "Instahyre", "Cutshort", "Wellfound",
+FEEDS.update({name: source[0] for name, source in SOURCES.items()})
+MANUAL = ("Instahyre", "Cutshort", "Wellfound",
           "Hirist", "Internshala", "Glassdoor", "Company careers")
 SLUG = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"
 MAX_BYTES = 8 * 1024 * 1024
@@ -173,6 +175,8 @@ def fetch_board(name, board, client, search=None):
     validate_board(name, board)
     if not enabled(name):
         raise ValueError("Provider is not enabled by the administrator")
+    if name in SOURCES:
+        return search_mcp(name, search)
     if name in ONLINE:
         return fetch_online(name, client, search)
     jobs = []
@@ -212,7 +216,7 @@ def sync(db, user_id, name):
     from .models import Job
     lock_user(db, user_id)
     provider = db.scalar(select(Provider).where(Provider.user_id == user_id, Provider.name == name))
-    if provider is None or not enabled(name):
+    if provider is None or provider.board == "disconnected" or not enabled(name):
         raise ValueError("Configure a supported job board first")
     if name in {"Remotive", "Adzuna", *ONLINE} and provider.last_sync:
         last = provider.last_sync.replace(tzinfo=timezone.utc) if provider.last_sync.tzinfo is None else provider.last_sync
@@ -229,7 +233,9 @@ def sync(db, user_id, name):
         successful_boards = 0
         for board in BoardConfig(board=provider.board).board.split(","):
             try:
-                if os.getenv("MCP_URL"):
+                if name in SOURCES:
+                    postings = search_mcp(name, search)
+                elif os.getenv("MCP_URL"):
                     from .mcp_client import discover
                     postings = discover(name, board, search) if search else discover(name, board)
                 else:
@@ -269,9 +275,9 @@ def sync(db, user_id, name):
 @router.get("/providers")
 def providers(user=Depends(current_user), db=Depends(get_db)):
     rows = {p.name: p for p in db.scalars(select(Provider).where(Provider.user_id == user.id))}
-    return [{"name": name, "capability": (("Authorized discovery only" if name in rows else
-            "Not configured") if enabled(name) else "Administrator opt-in required") if name in FEEDS else "Manual application only",
-            "supports_feed": enabled(name), "board": rows[name].board if name in rows else None,
+    return [{"name": name, **(mcp_status(name) if name in SOURCES else {}), "capability": (("Authorized discovery only" if name in rows else
+            "Not configured") if enabled(name) else ("Manual application only" if name in {"LinkedIn","Indeed","Naukri","Foundit"} else "Administrator opt-in required")) if name in FEEDS else "Manual application only",
+            "supports_feed": enabled(name), "board": rows[name].board if name in rows and rows[name].board != "disconnected" else None,
             "last_sync": rows[name].last_sync if name in rows else None,
             "error": rows[name].error if name in rows else None} for name in (*FEEDS, *MANUAL)]
 
