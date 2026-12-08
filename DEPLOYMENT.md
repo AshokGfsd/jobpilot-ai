@@ -183,3 +183,7 @@ docker compose ps
 ```
 
 Select qwen3:4b in the UI if a saved model setting overrides the environment. Keep the default loopback bind for private testing; configure trusted HTTPS before remote access. Verify available disk before each model pull. No external applications should be submitted in development.
+
+## One-command CPU setup
+
+Run `bash setup.sh` from the repository root. The script installs missing Debian/Ubuntu dependencies where available, preserves existing credentials and named volumes, uses the CPU override, downloads the local models, and checks the stack. Existing UI settings may override model defaults. Remote access and external provider credentials require separate authorized configuration. Run the optional benchmark on the actual target host.
