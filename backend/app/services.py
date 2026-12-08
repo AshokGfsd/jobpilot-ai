@@ -77,7 +77,10 @@ def audit(db, user_id, action, record_id):
 
 
 def notify(db, user_id, kind, message):
-    db.add(Notification(user_id=user_id, kind=kind, message=message))
+    from .notification_delivery import enqueue
+    row = Notification(user_id=user_id, kind=kind, message=message)
+    db.add(row)
+    enqueue(db, row)
 
 
 def import_job(db, user_id, job, source="manual"):

@@ -7,3 +7,5 @@ New changes in this commit require fresh CI: Tanglish persistence, missing inter
 Release remains blocked on complete authorized provider integration, full dependency remediation and independent security review, real target model/resource testing, restore and HTTPS checks.
 
 Additional revision: optional MCP career operations with locally checked eligibility/resume text; configurable question counts and stale pack protection. Fresh CI required; no live model or transport test results claimed for these additions.
+
+Additional revision adds notification migration/dispatch regression test, full dependency audit and isolated restore CI checks. External channel live tests and latest CI are not yet verified. Full dependency remediation is not claimed.

@@ -18,3 +18,6 @@ Not yet verified or not fully implemented: real employer-authorized submission (
 
 - Added optional fixed-operation MCP routing for matching, validated resume drafting and interview generation, with local fallback. Set MCP_WORKFLOW_ENABLED=1 to opt in; requires authenticated internal MCP service. Model-selected arbitrary tools are not enabled. Full transport integration tests for these new paths are outstanding.
 - Added selectable 5/10/15 question packs and pack IDs guarding stale practice responses. Practice history keeps the pack ID. Live model output quality and full multi-session interview persistence remain unverified.
+
+- Implemented opt-in generic email/Telegram notices with persistent per-channel delivery claims and migration 0003. No actual external deliveries performed; credentials and live confirmation are required.
+- Added separate full npm/Python audit gate and isolated database backup/restore row-count validation to CI; actual output required before claiming remediation or recovery success.

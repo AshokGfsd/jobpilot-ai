@@ -62,6 +62,14 @@ def tick():
         users = db.scalars(select(AutomationRun.user_id).where(AutomationRun.status == "queued").distinct()).all()
     for uid in users:
         advance.delay(uid)
+    if os.getenv("JOBPILOT_NOTIFY_EMAIL") == "1" or os.getenv("JOBPILOT_NOTIFY_TELEGRAM") == "1":
+        deliver_notifications.delay()
+
+
+@celery.task(name="jobpilot.deliver_notifications")
+def deliver_notifications():
+    from .notification_delivery import dispatch
+    return dispatch(SessionLocal)
 
 
 def job_selected(job, cfg):
