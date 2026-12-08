@@ -79,5 +79,5 @@ export function allowedStatusChoices(currentStatus: string): string[] {
 }
 
 export function filterJobs(rows: Job[], query: string, recommended = false, sort = "newest", minScore = 65) {
-  return rows.filter(row => (!recommended || (row.match?.score ?? -1) >= minScore) && [row.title, row.company, row.location].join(" ").toLowerCase().includes(query.trim().toLowerCase())).sort((a, b) => sort === "score" ? (b.match?.score ?? -1) - (a.match?.score ?? -1) : sort === "company" ? a.company.localeCompare(b.company) : Date.parse(b.created_at) - Date.parse(a.created_at));
+  return rows.filter(row => (!recommended || ((row.match?.score ?? -1) >= minScore && row.match?.label !== "Skip" && (minScore < 80 || row.match?.label !== "Review required"))) && [row.title, row.company, row.location].join(" ").toLowerCase().includes(query.trim().toLowerCase())).sort((a, b) => sort === "score" ? (b.match?.score ?? -1) - (a.match?.score ?? -1) : sort === "company" ? a.company.localeCompare(b.company) : Date.parse(b.created_at) - Date.parse(a.created_at));
 }

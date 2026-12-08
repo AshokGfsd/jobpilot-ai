@@ -17,7 +17,7 @@ SECTIONS = {
     "Achievements": {"achievements": ("name", "description")},
 }
 ALIASES = {"js": "javascript", "ts": "typescript", "postgres": "postgresql", "nodejs": "node.js",
-           "reactjs": "react", "k8s": "kubernetes", "dotnet": ".net", "c sharp": "c#"}
+           "reactjs": "react", "react.js": "react", "k8s": "kubernetes", "dotnet": ".net", "c sharp": "c#"}
 
 
 def clean(value):

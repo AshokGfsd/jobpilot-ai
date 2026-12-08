@@ -25,7 +25,7 @@ class Rules(BaseModel):
     timezone: str = "UTC"
     start_hour: int = Field(0, ge=0, le=23)
     end_hour: int = Field(24, ge=1, le=24)
-    actions: list[Literal["discovery","matching","resumes","interviews","applications"]] = Field(default_factory=lambda: ["discovery","matching"], max_length=5)
+    actions: list[Literal["discovery","matching","resumes","interviews","applications"]] = Field(default_factory=lambda: ["discovery","matching","resumes","applications","interviews"], max_length=5)
     company_blacklist: list[str] = Field(default_factory=list, max_length=100)
     title_blacklist: list[str] = Field(default_factory=list, max_length=100)
     preferred_roles: list[str] = Field(default_factory=list, max_length=100)

@@ -111,7 +111,7 @@ def test_full_lifecycle_versioning_and_claims(environment, monkeypatch):
     assert "Rust" not in success(client.get(path))["resume"]["text"]
     assert success(client.get(endpoint))["match"] is None
     def fake_interview(profile, job, submitted, language, settings):
-        assert "Rust" in profile["skills"] and "Rust" not in submitted["text"]
+        assert "Rust" not in profile["skills"] and "Rust" not in submitted["text"]
         return {"questions": [{"category": "hr", "question": "Introduce yourself."},
                               {"category": "technical", "question": "Describe the catalog."}]}
     monkeypatch.setattr(intelligence, "prepare_interview", fake_interview)

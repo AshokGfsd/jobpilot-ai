@@ -39,12 +39,21 @@ def tick():
         for run in stale:
             run.status, run.result = "failed", "Worker stopped responding. Review completed work before retry."
             notify(db, run.user_id, "automation_failed", run.result)
+            if run.action == "applications":
+                interrupted = db.scalars(select(Application).where(
+                    Application.user_id == run.user_id, Application.status == "submitting"
+                ).with_for_update(skip_locked=True))
+                for application in interrupted:
+                    app_event(db, application, "submission_unverified",
+                              "Interrupted submission; verify employer outcome before any new attempt")
         due = db.scalars(select(AutomationRule).where(AutomationRule.state == "running",
                     AutomationRule.next_run <= now).with_for_update(skip_locked=True))
         for rule in due:
             cfg = Rules(**rule.rules)
             if cfg.start_hour <= now.astimezone(ZoneInfo(cfg.timezone)).hour < cfg.end_hour:
-                for action in cfg.actions:
+                for action in ("discovery", "matching", "resumes", "applications", "interviews"):
+                    if action not in cfg.actions:
+                        continue
                     queue(db, rule.user_id, action)
                 rule.next_run = now + timedelta(hours=cfg.interval_hours)
             else:
@@ -141,7 +150,7 @@ def _submit_one(uid, rid, job_id, submission_adapter):
         match = db.scalar(select(JobMatch).where(
             JobMatch.user_id == uid, JobMatch.job_id == job.id, JobMatch.profile_version_id == profile.id
         ))
-        if not match or match.score < cfg.minimum_score:
+        if not match or match.score < cfg.minimum_score or match.data.get("evidence_coverage", 0) < 60:
             return "continue", 0
         if (match.data.get("eligibility") or {}).get("automatic_submission_eligible") is not True:
             return "continue", 0

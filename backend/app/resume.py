@@ -81,6 +81,11 @@ def generate_resume(profile, job, template="software-engineer", pages=2):
         raise ValueError("Select a supported resume template and one or two pages.")
     rows = profile_evidence(profile)
     keywords = labels(job.get("skills") or job.get("required_skills"))
+    if not keywords:
+        from .matching import COMMON_SKILLS
+        known = [row["text"] for row in rows if row["section"] == "Skills"]
+        keywords = list({term.casefold(): term for term in (*COMMON_SKILLS, *known)
+                         if mentions(clean(job.get("description")), term)}.values())
     query = words(clean(job.get("description")) + " " + clean(job.get("title")) + " " + " ".join(keywords))
     focus = words(TEMPLATE_KEYWORDS.get(template, ""))
     def rank(row):

@@ -29,6 +29,17 @@ def numeric(value):
         return None
 
 
+def experience_requirement(job):
+    explicit = numeric(job.get("min_experience_years"))
+    if explicit is not None:
+        return explicit
+    description = clean(job.get("description"))
+    pattern = r"(?:at least|minimum(?: of)?)\s+(\d+(?:\.\d+)?)\+?\s+years?\b|\b(\d+(?:\.\d+)?)(?:\s*[-–—]\s*\d+(?:\.\d+)?|\s*\+)?\s+years?\s+(?:of\s+)?(?:relevant\s+|professional\s+|work\s+)?experience\b"
+    values = [numeric(next(v for v in match.groups() if v is not None))
+              for match in re.finditer(pattern, description, re.I)]
+    return max(values) if values else None
+
+
 def _eligibility(profile, job):
     checks = {}
     for requirement, key in (("required_work_authorization", "work_authorization"), ("required_license", "licenses")):
@@ -38,8 +49,24 @@ def _eligibility(profile, job):
         supplied = {normalized(s) for s in labels(profile.get(key))}
         checks[key] = ("unknown" if not supplied else
                        "pass" if all(normalized(s) in supplied for s in required) else "fail")
+    required_years = experience_requirement(job)
+    available_years = numeric(profile.get("experience_years"))
+    if required_years is not None:
+        checks["experience"] = ("unknown" if available_years is None else
+                                "pass" if available_years >= required_years else "fail")
+    actual = {normalized(r["text"]) for r in profile_evidence(profile) if r["section"] == "Skills"}
+    mandatory = labels(job.get("mandatory_skills"))
+    if mandatory:
+        checks["mandatory_skills"] = ("unknown" if not actual else
+                                      "pass" if all(normalized(skill) in actual for skill in mandatory) else "fail")
+    education = " ".join(r["text"] for r in profile_evidence(profile) if r["section"] == "Education")
+    qualifications = labels(job.get("required_education"))
+    if qualifications:
+        checks["education"] = "pass" if education and all(mentions(education, q) for q in qualifications) else "unknown"
     if job.get("eligibility_requirements"):
         checks["other_requirements"] = "unknown"
+    if job.get("is_closed") is True:
+        checks["job_open"] = "fail"
     state = "fail" if "fail" in checks.values() else "unknown" if "unknown" in checks.values() or not checks else "pass"
     return {"status": state, "checks": checks, "automatic_submission_eligible": state == "pass"}
 
@@ -103,10 +130,7 @@ def match_job(profile, job, settings=None):
             signals.append("Semantic role similarity")
         except (IntelligenceUnavailable, ValueError) as exc:
             warnings.append(str(exc))
-    required = numeric(job.get("min_experience_years"))
-    if required is None:
-        match = re.search(r"(?:at least|minimum(?: of)?)\s+(\d+(?:\.\d+)?)\+?\s+years?", description, re.I)
-        required = numeric(match.group(1)) if match else None
+    required = experience_requirement(job)
     available = numeric(profile.get("experience_years"))
     if required is not None and available is not None:
         components["experience"] = min(1, available/required) if required else 1
@@ -129,14 +153,22 @@ def match_job(profile, job, settings=None):
         components["salary"] = float(offered >= salary)
     considered = sum(weights[k] for k in weights if components[k] is not None)
     score = round(100*sum(weights[k]*v for k, v in components.items() if v is not None)/considered) if considered else 0
-    label = "Excellent match" if score >= 90 else "Strong match" if score >= 80 else "Review required" if score >= 65 else "Skip"
+    eligibility = _eligibility(profile, job)
+    confidence = "low" if considered < 60 else "partial" if considered < 85 else "high"
+    eligibility["automatic_submission_eligible"] = eligibility["automatic_submission_eligible"] and considered >= 60
+    label = ("Skip" if eligibility["status"] == "fail" else
+             "Review required" if score >= 65 and considered < 60 else
+             "Excellent match" if score >= 90 else "Strong match" if score >= 80 else
+             "Review required" if score >= 65 else "Skip")
     unknown = [k for k, v in components.items() if v is None]
     readable = f"{len(matched)} of {len(needed)} identified skills match. Available signals cover {considered:g}% of configured weight."
     if unknown:
         readable += " Unknown: " + ", ".join(unknown) + "."
     return {"score": score, "label": label, "matched_skills": matched, "missing_skills": missing,
             "components": {k: {"score": None if v is None else round(100*v), "weight": weights[k]} for k, v in components.items()},
-            "explanation": readable, "eligibility": _eligibility(profile, job), "evidence_coverage": considered,
+            "explanation": readable, "eligibility": eligibility, "evidence_coverage": considered,
+             "confidence": confidence, "minimum_experience_years": required,
+             "missing_mandatory_skills": [skill for skill in labels(job.get("mandatory_skills")) if normalized(skill) not in actual_terms],
             "signals": ["Deterministic profile comparison", *signals], "warnings": list(dict.fromkeys(warnings)), "metrics": metrics}
 
 

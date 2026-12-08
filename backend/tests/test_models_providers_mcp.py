@@ -567,3 +567,10 @@ def test_providers_normalize_malformed_items_and_fetch_board_skips_invalid():
         jobs = providers.fetch_board("Greenhouse", "acme", client)
     assert len(jobs) == 1
     assert jobs[0]["title"] == "Valid Role"
+
+
+def test_multiple_public_board_validation():
+    from app.providers import BoardConfig
+    assert BoardConfig(board="acme, beta,acme").board == "acme,beta"
+    with pytest.raises(ValueError):
+        BoardConfig(board="acme,https://evil.invalid")

@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 
 from .auth import current_user
@@ -27,7 +27,15 @@ MAX_BYTES = 8 * 1024 * 1024
 
 
 class BoardConfig(BaseModel):
-    board: str = Field(pattern=SLUG)
+    board: str = Field(min_length=1, max_length=120)
+
+    @field_validator("board")
+    @classmethod
+    def board_list(cls, value):
+        boards = list(dict.fromkeys(part.strip() for part in value.split(",")))
+        if len(boards) > 10 or any(not re.fullmatch(SLUG, board) for board in boards):
+            raise ValueError("Enter up to ten comma-separated public board slugs (120 characters total)")
+        return ",".join(boards)
 
 
 class Plain(HTMLParser):
@@ -86,8 +94,23 @@ def normalize(name, board, item):
     clean_location = (location if isinstance(location, str) else "").strip()[:300]
     if not clean_title or not clean_company:
         return None
+    details = {"provider_board": board}
+    for key in ("id", "updated_at", "createdAt", "publishedAt", "employmentType", "workplaceType", "isRemote"):
+        if type(item.get(key)) in (str, int, bool):
+            details[key] = item[key]
+    if "id" in details:
+        details["external_job_id"] = str(details["id"])
+    if isinstance(item.get("publishedAt"), str):
+        details["posted_at"] = item["publishedAt"]
+    if isinstance(item.get("employmentType"), str):
+        details["employment_type"] = item["employmentType"]
+    if isinstance(item.get("workplaceType"), str):
+        details["work_mode"] = item["workplaceType"]
+    if item.get("isRemote") is True:
+        details["work_mode"] = "Remote"
     return {"title": clean_title, "company": clean_company,
-            "description": plain(body if isinstance(body, str) else ""), "url": url, "location": clean_location}
+            "description": plain(body if isinstance(body, str) else ""), "url": url, "location": clean_location,
+            "details": details}
 
 
 def fetch_board(name, board, client):
@@ -126,16 +149,27 @@ def sync(db, user_id, name):
     if provider is None or name not in FEEDS:
         raise ValueError("Configure a supported job board first")
     try:
-        if os.getenv("MCP_URL"):
-            from .mcp_client import discover
-            jobs = discover(name, provider.board)
-        else:
-            with httpx.Client(timeout=15, trust_env=False) as client:
-                jobs = fetch_board(name, provider.board, client)
+        jobs, failed_boards = [], []
+        successful_boards = 0
+        for board in BoardConfig(board=provider.board).board.split(","):
+            try:
+                if os.getenv("MCP_URL"):
+                    from .mcp_client import discover
+                    postings = discover(name, board)
+                else:
+                    with httpx.Client(timeout=15, trust_env=False) as client:
+                        postings = fetch_board(name, board, client)
+                jobs.extend(postings)
+                successful_boards += 1
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                failed_boards.append(board)
+        if failed_boards and not successful_boards:
+            raise ValueError("No board could be synchronized")
         with db.begin_nested():
             for data in jobs:
                 import_job(db, user_id, JobInput(**data), source=name)
-        provider.last_sync, provider.error = utcnow(), None
+        provider.last_sync = utcnow()
+        provider.error = ("Some boards failed: " + ", ".join(failed_boards))[:200] if failed_boards else None
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         provider.error = "Sync failed. Check the board identifier and provider availability."
         raise ValueError(provider.error) from exc

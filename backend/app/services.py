@@ -126,7 +126,7 @@ def store_match(db, user_id, job):
     if match is None:
         match = JobMatch(user_id=user_id, job_id=job.id, profile_version_id=profile.id)
         db.add(match)
-        if result["score"] >= 80:
+        if result["label"] in ("Excellent match", "Strong match"):
             notify(db, user_id, "strong_match", f"Strong match for {job.title} at {job.company}")
     match.score, match.data = result["score"], {**result, "profile_version": profile.version}
     db.flush()

@@ -705,7 +705,7 @@ def test_submission_adapter_duplicate_guard_and_timezone_daily_limit(env, monkey
             job_id=job2.id,
             profile_version_id=pv_id,
             score=95,
-            data={"score": 95, "eligibility": {"status": "pass", "automatic_submission_eligible": True}},
+            data={"score": 95, "evidence_coverage": 100, "eligibility": {"status": "pass", "automatic_submission_eligible": True}},
         ))
         db.add(Resume(
             user_id=uid,

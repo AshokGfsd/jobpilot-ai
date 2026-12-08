@@ -235,3 +235,20 @@ def test_match_catches_value_error_from_model_calls(monkeypatch):
     monkeypatch.setattr(matching, "embed_texts", bad_value)
     patched = ai.match_job(PROFILE, {**JOB, "skills": []}, {"use_models": True})
     assert patched["warnings"] == ["unexpected model value failure"]
+
+
+def test_experience_formats_and_coverage_guard():
+    from app.matching import experience_requirement, match_job
+    for phrase, expected in (("2–4 years of experience", 2), ("3+ years experience", 3),
+                             ("5 years of professional experience", 5), ("Minimum 4 years", 4)):
+        assert experience_requirement({"description": phrase}) == expected
+    weak = match_job({"skills": ["React.js"]}, {"description": "React", "skills": ["React"]},
+                     {"use_models": False})
+    assert weak["score"] == 100
+    assert weak["label"] == "Review required"
+    assert not weak["eligibility"]["automatic_submission_eligible"]
+    failed = match_job({"skills": ["React"], "experience_years": 1},
+                       {"skills": ["React"], "description": "3+ years of experience"},
+                       {"use_models": False})
+    assert failed["eligibility"]["status"] == "fail"
+    assert failed["label"] == "Skip"
