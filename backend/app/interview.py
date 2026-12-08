@@ -89,7 +89,14 @@ def prepare_interview(profile, job, resume, language="en", settings=None):
     for q in result.questions:
         if any(ref not in references for ref in q.evidence_refs):
             raise IntelligenceUnavailable("The model returned a reference outside the approved evidence.")
-        questions.append({**q.model_dump(), "evidence": [references[ref] for ref in q.evidence_refs]})
+        facts = [references[ref] for ref in q.evidence_refs]
+        entry = {**q.model_dump(), "evidence": facts, "answer_status": "AI practice guidance; verify technical content and personal claims"}
+        if q.category in {"hr", "project", "managerial"}:
+            # Personal examples remain exact facts; generated coaching is not a factual answer about the candidate.
+            entry["coaching_suggestion"] = entry["answer"]
+            entry["answer"] = "\n".join(facts) if facts else "Choose a real example from your approved profile; do not invent experience."
+            entry["answer_status"] = "Exact approved evidence; adapt in your own words. Coaching suggestion is unverified."
+        questions.append(entry)
     return {"questions": questions, "study_plan": result.study_plan, "metrics": metrics,
             "language": language, "label": "Predicted practice questions"}
 

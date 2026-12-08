@@ -7,6 +7,8 @@ import re
 from docx import Document
 from docx.shared import Mm, Pt
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from pydantic import BaseModel, Field
+from .model_client import IntelligenceUnavailable, structured
 
 from .evidence import SECTIONS, clean, labels, mentions, profile_evidence, words
 
@@ -76,7 +78,11 @@ def validate_resume(profile, text):
     return {"valid": bool(used) and not errors and not unsupported, "unsupported": unsupported, "errors": errors}
 
 
-def generate_resume(profile, job, template="software-engineer", pages=2):
+class EvidenceOrder(BaseModel):
+    refs: list[str] = Field(max_length=100)
+
+
+def generate_resume(profile, job, template="software-engineer", pages=2, settings=None):
     if template not in TEMPLATES or pages not in (1, 2):
         raise ValueError("Select a supported resume template and one or two pages.")
     rows = profile_evidence(profile)
@@ -88,9 +94,23 @@ def generate_resume(profile, job, template="software-engineer", pages=2):
                          if mentions(clean(job.get("description")), term)}.values())
     query = words(clean(job.get("description")) + " " + clean(job.get("title")) + " " + " ".join(keywords))
     focus = words(TEMPLATE_KEYWORDS.get(template, ""))
+    priority, ai_status = {}, "deterministic"
+    if settings and settings.get("use_models") is True:
+        candidates = [row for row in rows if row["section"] != "Contact"][:100]
+        try:
+            result, _ = structured(EvidenceOrder, "Rank approved evidence reference IDs for the job. Return IDs only; never write or change candidate facts.",
+                                    {"job": clean(job.get("description"))[:3500], "title": clean(job.get("title"))[:200],
+                                     "evidence": [{**row, "text": row["text"][:300]} for row in candidates]}, settings)
+            allowed = {row["ref"] for row in candidates}
+            if any(ref not in allowed for ref in result.refs):
+                raise ValueError("Unknown evidence reference")
+            priority = {ref: len(result.refs) - index for index, ref in enumerate(dict.fromkeys(result.refs))}
+            ai_status = "model_ranked_approved_evidence"
+        except (IntelligenceUnavailable, ValueError):
+            ai_status = "deterministic_fallback"
     def rank(row):
         tokens = words(row["text"])
-        return (len(query & tokens), len(focus & tokens))
+        return (len(query & tokens), priority.get(row["ref"], 0), len(focus & tokens))
     order = TEMPLATES[template]
     if template == "custom":
         custom = profile.get("resume_section_order", [])
@@ -127,7 +147,8 @@ def generate_resume(profile, job, template="software-engineer", pages=2):
             "evidence": evidence, "text": text, "cover_letter": letter.strip(), "validation": validation,
             "changes": "\n".join(unified_diff(_text(base).splitlines(), text.splitlines(), fromfile="Base",
                                                 tofile="Tailored", lineterm="")),
-            "keyword_coverage": coverage, "coverage_label": "Internal keyword coverage estimate"}
+            "keyword_coverage": coverage, "coverage_label": "Internal keyword coverage estimate",
+            "generation_method": ai_status}
 
 
 def export_resume(resume, format):

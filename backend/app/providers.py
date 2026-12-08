@@ -3,7 +3,8 @@ import html
 import os
 import re
 from html.parser import HTMLParser
-from urllib.parse import urlsplit
+from datetime import timedelta, timezone
+from urllib.parse import urlsplit, urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,11 +20,30 @@ FEEDS = {
     "Greenhouse": "https://boards-api.greenhouse.io/v1/boards/{}/jobs?content=true",
     "Lever": "https://api.lever.co/v0/postings/{}?mode=json&limit=100&skip={offset}",
     "Ashby": "https://api.ashbyhq.com/posting-api/job-board/{}?includeCompensation=true",
+    "Remotive": "https://remotive.com/api/remote-jobs",
+    "Adzuna": "https://api.adzuna.com/v1/api/jobs/{}/search/1",
 }
 MANUAL = ("LinkedIn", "Indeed", "Naukri", "Foundit", "Instahyre", "Cutshort", "Wellfound",
           "Hirist", "Internshala", "Glassdoor", "Company careers")
 SLUG = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"
 MAX_BYTES = 8 * 1024 * 1024
+
+
+def enabled(name):
+    if name == "Remotive":
+        return os.getenv("REMOTIVE_ENABLED") == "1"
+    if name == "Adzuna":
+        return os.getenv("ADZUNA_ENABLED") == "1" and bool(os.getenv("ADZUNA_APP_ID")) and bool(os.getenv("ADZUNA_APP_KEY"))
+    return name in FEEDS
+
+
+def validate_board(name, board):
+    if name not in FEEDS or not re.fullmatch(SLUG, board):
+        raise ValueError("Unsupported feed configuration")
+    if name == "Remotive" and board != "software-dev":
+        raise ValueError("Use the software-dev category for Remotive")
+    if name == "Adzuna" and board not in {"in", "gb", "us", "au", "ca", "de", "fr", "nl", "sg", "za", "nz", "br", "mx", "es", "it", "at", "pl", "ch", "be"}:
+        raise ValueError("Use a supported Adzuna country code")
 
 
 class BoardConfig(BaseModel):
@@ -76,6 +96,15 @@ def normalize(name, board, item):
         url = item.get("jobUrl")
         loc = item.get("location")
         location = loc.get("name") if isinstance(loc, dict) else loc if isinstance(loc, str) else None
+    elif name == "Remotive":
+        title, body, url = item.get("title"), item.get("description"), item.get("url")
+        location = item.get("candidate_required_location")
+        if not isinstance(url, str) or urlsplit(url).hostname not in {"remotive.com", "www.remotive.com"}:
+            return None
+    elif name == "Adzuna":
+        title, body, url = item.get("title"), item.get("description"), item.get("redirect_url")
+        loc = item.get("location")
+        location = loc.get("display_name") if isinstance(loc, dict) else None
     else:
         return None
     if not isinstance(title, str) or not isinstance(url, str):
@@ -90,6 +119,10 @@ def normalize(name, board, item):
         return None
     clean_title = title.strip()[:300]
     company = item.get("companyName")
+    if name == "Remotive":
+        company = item.get("company_name")
+    elif name == "Adzuna":
+        company = item.get("company", {}).get("display_name") if isinstance(item.get("company"), dict) else None
     clean_company = (company if isinstance(company, str) and company.strip() else str(board or "")).strip()[:300]
     clean_location = (location if isinstance(location, str) else "").strip()[:300]
     if not clean_title or not clean_company:
@@ -108,6 +141,18 @@ def normalize(name, board, item):
         details["work_mode"] = item["workplaceType"]
     if item.get("isRemote") is True:
         details["work_mode"] = "Remote"
+    if name == "Remotive":
+        details.update(work_mode="Remote", posted_at=item.get("publication_date"),
+                       salary_text=item.get("salary"), employment_type=item.get("job_type"),
+                       location_restriction=location, attribution="Remotive")
+    if name == "Adzuna":
+        details.update(posted_at=item.get("created"), employment_type=item.get("contract_time"),
+                       contract_type=item.get("contract_type"), description_is_excerpt=True,
+                       attribution="Adzuna")
+        # Predicted salary must not be presented as a confirmed employer offer.
+        if item.get("salary_is_predicted") in (0, "0"):
+            details["salary_text"] = "Salary range supplied by source; verify currency and period at listing"
+    details = {k: v for k, v in details.items() if v is not None}
     return {"title": clean_title, "company": clean_company,
             "description": plain(body if isinstance(body, str) else ""), "url": url, "location": clean_location,
             "details": details}
@@ -115,11 +160,18 @@ def normalize(name, board, item):
 
 def fetch_board(name, board, client):
     import json
-    if name not in FEEDS or not re.fullmatch(SLUG, board):
-        raise ValueError("Unsupported feed configuration")
+    validate_board(name, board)
+    if not enabled(name):
+        raise ValueError("Provider is not enabled by the administrator")
     jobs = []
     for offset in range(0, 1000, 100):
         url = FEEDS[name].format(board, offset=offset)
+        if name == "Remotive":
+            url += "?" + urlencode({"category": board, "limit": 1000})
+        elif name == "Adzuna":
+            url += "?" + urlencode({"app_id": os.environ["ADZUNA_APP_ID"], "app_key": os.environ["ADZUNA_APP_KEY"],
+                                    "results_per_page": 50, "what": os.getenv("ADZUNA_SEARCH", "software developer")[:120],
+                                    "content-type": "application/json"})
         with client.stream("GET", url, follow_redirects=False) as response:
             if 300 <= response.status_code < 400:
                 raise ValueError("Redirects are not permitted")
@@ -130,7 +182,7 @@ def fetch_board(name, board, client):
                 if len(buffer) > MAX_BYTES:
                     raise ValueError("Feed exceeds size limit")
         payload = json.loads(buffer)
-        page = payload if name == "Lever" else payload["jobs"]
+        page = payload if name == "Lever" else payload["results"] if name == "Adzuna" else payload["jobs"]
         if not isinstance(page, list):
             raise ValueError("Invalid provider response")
         for item in page[:1000]:
@@ -144,12 +196,18 @@ def fetch_board(name, board, client):
 
 def sync(db, user_id, name):
     from .schemas import JobInput
-    from .services import import_job
+    from .services import import_job, lock_user, refresh_feed_presence
+    from .models import Job
+    lock_user(db, user_id)
     provider = db.scalar(select(Provider).where(Provider.user_id == user_id, Provider.name == name))
-    if provider is None or name not in FEEDS:
+    if provider is None or not enabled(name):
         raise ValueError("Configure a supported job board first")
+    if name in {"Remotive", "Adzuna"} and provider.last_sync:
+        last = provider.last_sync.replace(tzinfo=timezone.utc) if provider.last_sync.tzinfo is None else provider.last_sync
+        if utcnow() - last < timedelta(hours=6):
+            return 0
     try:
-        jobs, failed_boards = [], []
+        jobs, failed_boards, completed = [], [], {}
         successful_boards = 0
         for board in BoardConfig(board=provider.board).board.split(","):
             try:
@@ -160,14 +218,20 @@ def sync(db, user_id, name):
                     with httpx.Client(timeout=15, trust_env=False) as client:
                         postings = fetch_board(name, board, client)
                 jobs.extend(postings)
+                completed[board] = postings
                 successful_boards += 1
             except (httpx.HTTPError, ValueError, KeyError, TypeError):
                 failed_boards.append(board)
         if failed_boards and not successful_boards:
             raise ValueError("No board could be synchronized")
         with db.begin_nested():
-            for data in jobs:
-                import_job(db, user_id, JobInput(**data), source=name)
+            for board, postings in completed.items():
+                seen = set()
+                for data in postings:
+                    row = import_job(db, user_id, JobInput(**data), source=name)
+                    seen.add(row.id)
+                if name in {"Greenhouse", "Lever", "Ashby", "Remotive"}:
+                    refresh_feed_presence(db, user_id, name, board, seen)
         provider.last_sync = utcnow()
         provider.error = ("Some boards failed: " + ", ".join(failed_boards))[:200] if failed_boards else None
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
@@ -179,17 +243,25 @@ def sync(db, user_id, name):
 @router.get("/providers")
 def providers(user=Depends(current_user), db=Depends(get_db)):
     rows = {p.name: p for p in db.scalars(select(Provider).where(Provider.user_id == user.id))}
-    return [{"name": name, "capability": ("Authorized discovery only" if name in rows else
-            "Not configured") if name in FEEDS else "Manual application only",
-            "supports_feed": name in FEEDS, "board": rows[name].board if name in rows else None,
+    return [{"name": name, "capability": (("Authorized discovery only" if name in rows else
+            "Not configured") if enabled(name) else "Administrator opt-in required") if name in FEEDS else "Manual application only",
+            "supports_feed": enabled(name), "board": rows[name].board if name in rows else None,
             "last_sync": rows[name].last_sync if name in rows else None,
             "error": rows[name].error if name in rows else None} for name in (*FEEDS, *MANUAL)]
 
 
 @router.put("/providers/{name}")
 def configure(name: str, config: BoardConfig, user=Depends(current_user), db=Depends(get_db)):
-    if name not in FEEDS:
-        raise HTTPException(400, "This provider supports manual import")
+    if not enabled(name):
+        raise HTTPException(400, "This provider supports manual import or requires administrator opt-in")
+    try:
+        boards = config.board.split(",")
+        if name in {"Remotive", "Adzuna"} and len(boards) != 1:
+            raise ValueError("Configure one category or country for this source")
+        for board in boards:
+            validate_board(name, board)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
     row = db.scalar(select(Provider).where(Provider.user_id == user.id, Provider.name == name))
     if row is None:
         row = Provider(user_id=user.id, name=name)

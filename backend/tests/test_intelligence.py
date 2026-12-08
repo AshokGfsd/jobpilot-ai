@@ -252,3 +252,17 @@ def test_experience_formats_and_coverage_guard():
                        {"use_models": False})
     assert failed["eligibility"]["status"] == "fail"
     assert failed["label"] == "Skip"
+
+
+def test_resume_model_only_ranks_existing_evidence(monkeypatch):
+    from app import resume as resume_module
+    monkeypatch.setattr(resume_module, "structured", lambda schema, *_args:
+                        (schema(refs=["skills/0"]), {}))
+    draft = resume_module.generate_resume(PROFILE, JOB, settings={"use_models": True})
+    assert draft["generation_method"] == "model_ranked_approved_evidence"
+    assert ai.validate_resume(PROFILE, draft["text"])["valid"]
+    monkeypatch.setattr(resume_module, "structured", lambda schema, *_args:
+                        (schema(refs=["invented/0"]), {}))
+    draft = resume_module.generate_resume(PROFILE, JOB, settings={"use_models": True})
+    assert draft["generation_method"] == "deterministic_fallback"
+    assert ai.validate_resume(PROFILE, draft["text"])["valid"]

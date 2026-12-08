@@ -1,9 +1,10 @@
 """User-scoped database operations. The caller commits the whole workflow."""
 import hashlib
 import os
+from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 
 from .models import (Application, ApplicationEvent, AuditLog, Certification, Company, Education,
                      Experience, InterviewAnswer, Job, JobMatch, Notification, Preference, Profile,
@@ -88,8 +89,36 @@ def import_job(db, user_id, job, source="manual"):
     duplicates = [Job.fingerprint == fingerprint]
     if job.url:
         duplicates.append(Job.url == job.url)
-    existing = db.scalar(select(Job).where(Job.user_id == user_id, or_(*duplicates)))
+    existing = db.scalar(select(Job).where(Job.user_id == user_id, or_(*duplicates)).order_by(Job.id).limit(1))
+    feed_board = values["details"].get("provider_board") if source not in {"manual", "email"} else None
+    if feed_board:
+        values["details"] = {**values["details"], "feed_status": "listed",
+                             "last_seen_at": datetime.now(timezone.utc).isoformat()}
     if existing:
+        # Only the owning feed may refresh a posting. Other feeds/manual imports remain distinct sources.
+        if feed_board and existing.source == source and existing.url == job.url and (
+                existing.details.get("provider_board") in (None, feed_board)):
+            stable_fields = ("title", "company", "description", "location", "skills")
+            incoming = values["details"]
+            old_details = existing.details or {}
+            ignored = {"feed_status", "last_seen_at", "job_revision", "updated_at"}
+            changed = (any(getattr(existing, k) != values[k] for k in stable_fields)
+                       or {k: v for k, v in incoming.items() if k not in ignored}
+                       != {k: v for k, v in old_details.items() if k not in ignored})
+            if changed:
+                # Freeze any older legacy record before changing its live job.
+                for application in db.scalars(select(Application).where(Application.job_id == existing.id)):
+                    if not application.snapshot.get("job"):
+                        application.snapshot = {**application.snapshot, "job": job_data(existing)}
+                incoming["job_revision"] = int(old_details.get("job_revision", 0)) + 1
+                for key in ("title", "description", "location", "skills"):
+                    setattr(existing, key, values[key])
+                # Company identity is part of the historical job; never silently change it.
+                db.execute(delete(JobMatch).where(JobMatch.job_id == existing.id))
+                audit(db, user_id, "job.refreshed", existing.id)
+            else:
+                incoming["job_revision"] = old_details.get("job_revision", 0)
+            existing.details = incoming
         return existing
     company = db.scalar(select(Company).where(Company.user_id == user_id, Company.name == job.company))
     if company is None:
@@ -101,6 +130,13 @@ def import_job(db, user_id, job, source="manual"):
     db.flush()
     audit(db, user_id, "job.imported", row.id)
     return row
+
+
+def refresh_feed_presence(db, user_id, source, board, seen):
+    """Absence from a bounded successful feed is uncertain, never proof of closure."""
+    for job in db.scalars(select(Job).where(Job.user_id == user_id, Job.source == source)):
+        if job.id not in seen and job.details.get("provider_board") == board:
+            job.details = {**job.details, "feed_status": "not_seen"}
 
 
 def job_data(job):
@@ -138,7 +174,8 @@ def store_resume(db, user_id, job, template="software-engineer", pages=2):
     from .intelligence import generate_resume
 
     profile = require_profile(db, user_id)
-    result = generate_resume(profile.data, job_data(job), template, pages)
+    result = generate_resume(profile.data, job_data(job), template, pages, settings=settings_for(db, user_id))
+    result["job_revision"] = job.details.get("job_revision", 0)
     resume = Resume(user_id=user_id, job_id=job.id, profile_version_id=profile.id, template=template, data=result)
     db.add(resume)
     db.flush()

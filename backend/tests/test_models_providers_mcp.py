@@ -574,3 +574,41 @@ def test_multiple_public_board_validation():
     assert BoardConfig(board="acme, beta,acme").board == "acme,beta"
     with pytest.raises(ValueError):
         BoardConfig(board="acme,https://evil.invalid")
+
+
+def test_feed_refresh_preserves_one_record_and_marks_absence(env, monkeypatch):
+    client, sessions, password = env
+    login(client, password)
+    assert client.put("/api/providers/Greenhouse", json={"board": "acme"}).status_code == 200
+    real_client = httpx.Client
+    items = [{"title": "Engineer", "content": "Python", "absolute_url": "https://boards.greenhouse.io/acme/jobs/1"}]
+    monkeypatch.setattr(providers.httpx, "Client", lambda **_kw: real_client(
+        transport=httpx.MockTransport(lambda _req: httpx.Response(200, json={"jobs": items}))))
+    assert client.post("/api/providers/Greenhouse/sync").status_code == 200
+    items[0]["content"] = "Python and Redis"
+    assert client.post("/api/providers/Greenhouse/sync").status_code == 200
+    with sessions() as db:
+        rows = list(db.scalars(select(Job)))
+        assert len(rows) == 1
+        assert rows[0].description == "Python and Redis"
+        assert rows[0].details["job_revision"] == 1
+    items.clear()
+    assert client.post("/api/providers/Greenhouse/sync").status_code == 200
+    with sessions() as db:
+        assert db.scalar(select(Job)).details["feed_status"] == "not_seen"
+
+
+def test_optional_sources_opt_in_and_attribution(monkeypatch):
+    monkeypatch.delenv("REMOTIVE_ENABLED", raising=False)
+    assert not providers.enabled("Remotive")
+    monkeypatch.setenv("REMOTIVE_ENABLED", "1")
+    assert providers.enabled("Remotive")
+    item = providers.normalize("Remotive", "software-dev", {
+        "id": 5, "title": "Developer", "company_name": "Example",
+        "description": "React", "url": "https://remotive.com/remote-jobs/software-dev/example-5",
+        "candidate_required_location": "Worldwide", "publication_date": "2026-12-01T00:00:00"})
+    assert item["details"]["attribution"] == "Remotive"
+    assert item["details"]["work_mode"] == "Remote"
+    monkeypatch.setenv("ADZUNA_ENABLED", "1")
+    monkeypatch.delenv("ADZUNA_APP_KEY", raising=False)
+    assert not providers.enabled("Adzuna")

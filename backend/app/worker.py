@@ -119,7 +119,7 @@ def _submit_one(uid, rid, job_id, submission_adapter):
 
         lock_user(db, uid)
         job = db.scalar(select(Job).where(Job.user_id == uid, Job.id == job_id))
-        if not job or not submission_adapter.supports(job) or not job_selected(job, cfg):
+        if not job or not submission_adapter.supports(job) or not job_selected(job, cfg) or (job.details or {}).get("feed_status") == "not_seen" or (job.details or {}).get("is_closed") is True:
             return "continue", 0
 
         dup_filters = [Application.job_id == job.id, Job.fingerprint == job.fingerprint]
@@ -159,7 +159,7 @@ def _submit_one(uid, rid, job_id, submission_adapter):
             Resume.user_id == uid, Resume.job_id == job.id,
             Resume.profile_version_id == profile.id, Resume.approved.is_(True)
         ).order_by(Resume.id.desc()).limit(1))
-        if not resume or not isinstance(resume.data, dict) or not isinstance(resume.data.get("text"), str):
+        if not resume or not isinstance(resume.data, dict) or not isinstance(resume.data.get("text"), str) or resume.data.get("job_revision", 0) != job.details.get("job_revision", 0):
             return "continue", 0
         if not validate_resume(profile.data, resume.data["text"])["valid"]:
             return "continue", 0
@@ -276,7 +276,7 @@ def prepare_packet(db, uid, job, cfg):
     if packets_today >= cfg.daily_limit:
         return 0
     profile = latest_profile(db, uid)
-    if not profile or (job.details or {}).get("is_closed") is True:
+    if not profile or (job.details or {}).get("is_closed") is True or (job.details or {}).get("feed_status") == "not_seen":
         return 0
     match = db.scalar(select(JobMatch).where(JobMatch.job_id == job.id, JobMatch.profile_version_id == profile.id))
     if match is None:
@@ -286,7 +286,7 @@ def prepare_packet(db, uid, job, cfg):
         return 0
     resume = db.scalar(select(Resume).where(Resume.user_id == uid, Resume.job_id == job.id,
         Resume.profile_version_id == profile.id).order_by(Resume.approved.desc(), Resume.id.desc()).limit(1))
-    if not resume:
+    if not resume or resume.data.get("job_revision", 0) != job.details.get("job_revision", 0):
         resume = store_resume(db, uid, job, cfg.resume_template)
     if not validate_resume(profile.data, resume.data["text"])["valid"]:
         return 0
@@ -338,11 +338,11 @@ def process_one(db, uid, action, key, cfg):
     if not profile:
         return 0
     match = db.scalar(select(JobMatch).where(JobMatch.job_id == job.id, JobMatch.profile_version_id == profile.id))
-    if not match or match.score < cfg.minimum_score:
+    if not match or match.score < cfg.minimum_score or match.data.get("evidence_coverage", 0) < 60 or (match.data.get("eligibility") or {}).get("status") == "fail" or (job.details or {}).get("feed_status") == "not_seen":
         return 0
-    existing = db.scalar(select(Resume.id).where(Resume.job_id == job.id,
-        Resume.profile_version_id == profile.id, Resume.template == cfg.resume_template))
-    if action == "resumes" and not existing:
+    existing = db.scalar(select(Resume).where(Resume.job_id == job.id,
+        Resume.profile_version_id == profile.id, Resume.template == cfg.resume_template).order_by(Resume.id.desc()).limit(1))
+    if action == "resumes" and (not existing or existing.data.get("job_revision", 0) != job.details.get("job_revision", 0)):
         store_resume(db, uid, job, cfg.resume_template)
         return 1
     return 0
@@ -378,6 +378,7 @@ def advance(uid, submission_adapter=None):
                 if flow == "stop":
                     return
         else:
+            discovery_failed = False
             for key in keys:
                 current_key = key
                 with SessionLocal.begin() as db:
@@ -388,8 +389,20 @@ def advance(uid, submission_adapter=None):
                     if rule.state == "paused":
                         run.status = "queued"
                         return
-                    count += process_one(db, uid, action, key, cfg)
+                    if action == "discovery":
+                        try:
+                            with db.begin_nested():
+                                count += process_one(db, uid, action, key, cfg)
+                        except ValueError:
+                            discovery_failed = True
+                            db.execute(update(Provider).where(Provider.user_id == uid, Provider.name == key)
+                                       .values(error="Sync failed. Check the board identifier and provider availability."))
+                    else:
+                        count += process_one(db, uid, action, key, cfg)
                     run.updated_at = utcnow()
+            if discovery_failed:
+                current_key = None
+                raise ValueError("At least one provider failed; successful results were retained")
         with SessionLocal.begin() as db:
             manual_applications = action == "applications" and submission_adapter is None
             message = (f"Prepared {count} review packet(s). Manual action required; no authorized submission adapter."

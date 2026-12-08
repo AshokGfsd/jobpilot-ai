@@ -36,7 +36,7 @@ def _matching_node(state):
 
 
 def _resume_node(state):
-    return {"result": resume.generate_resume(state["profile"], state["job"], state["template"], state["pages"])}
+    return {"result": resume.generate_resume(state["profile"], state["job"], state["template"], state["pages"], state.get("settings"))}
 
 
 def _validate_node(state):
@@ -78,8 +78,8 @@ def match_job(profile, job, settings=None):
     return _graph.invoke({"action": "match", "profile": profile, "job": job, "settings": settings or {}})["result"]
 
 
-def generate_resume(profile, job, template="software-engineer", pages=2):
-    return _graph.invoke({"action": "resume", "profile": profile, "job": job, "template": template, "pages": pages})["result"]
+def generate_resume(profile, job, template="software-engineer", pages=2, settings=None):
+    return _graph.invoke({"action": "resume", "profile": profile, "job": job, "template": template, "pages": pages, "settings": settings or {}})["result"]
 
 
 def prepare_interview(profile, job, resume, language="en", settings=None):

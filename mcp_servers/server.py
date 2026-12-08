@@ -27,7 +27,7 @@ class Snapshot(BaseModel):
 
 
 class Board(BaseModel):
-    provider: Literal["Greenhouse","Lever","Ashby"]
+    provider: Literal["Greenhouse","Lever","Ashby","Remotive","Adzuna"]
     board: str = Field(pattern=SLUG)
 
 
@@ -131,7 +131,8 @@ for fmt in ("pdf", "docx"):
 
 @server.tool()
 def check_provider_capabilities(provider: str) -> dict:
-    return {"discovery": provider in FEEDS, "submission": "manual"}
+    from app.providers import enabled
+    return {"discovery": enabled(provider), "submission": "manual"}
 
 
 @server.tool()

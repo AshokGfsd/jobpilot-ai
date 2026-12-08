@@ -35,6 +35,10 @@ def prepare(job_id: int, body: Prepare, user: User = user_dep, db: Session = db_
         raise HTTPException(409, "Approve a resume generated for this job before preparing an application")
     if profile.id != resume.profile_version_id:
         raise HTTPException(409, "Generate a resume from the latest approved profile")
+    if resume.data.get("job_revision", 0) != job.details.get("job_revision", 0):
+        raise HTTPException(409, "The job changed; generate a fresh resume")
+    if job.details.get("feed_status") == "not_seen" or job.details.get("is_closed") is True:
+        raise HTTPException(409, "The posting is no longer confirmed in the feed. Verify it first.")
     if not intelligence.validate_resume(profile.data, resume.data["text"])["valid"]:
         raise HTTPException(422, "Resume validation failed")
     match = db.scalar(select(JobMatch).where(JobMatch.job_id == job.id, JobMatch.profile_version_id == profile.id))
@@ -89,6 +93,9 @@ def approve(application_id: int, user: User = user_dep, db: Session = db_dep):
     profile = require_profile(db, user.id)
     if item.snapshot.get("scheduled_packet") and resume.profile_version_id != profile.id:
         raise HTTPException(409, "Profile has changed; replace this packet with a resume from the latest profile")
+    job = owned(db, Job, user.id, item.job_id)
+    if resume.data.get("job_revision", 0) != job.details.get("job_revision", 0) or job.details.get("feed_status") == "not_seen" or job.details.get("is_closed") is True:
+        raise HTTPException(409, "The job changed or is no longer confirmed. Review the posting and prepare a new resume.")
     original = owned(db, ProfileVersion, user.id, resume.profile_version_id)
     if not intelligence.validate_resume(original.data, resume.data["text"])["valid"]:
         raise HTTPException(422, "Resume validation failed")

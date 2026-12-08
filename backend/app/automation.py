@@ -18,7 +18,7 @@ WORK = ("discovery", "matching", "resumes", "interviews", "applications")
 class Rules(BaseModel):
     model_config = ConfigDict(extra="forbid")
     interval_hours: int = Field(6, ge=1, le=168)
-    providers: list[str] = Field(default_factory=list, max_length=3)
+    providers: list[str] = Field(default_factory=list, max_length=5)
     minimum_score: int = Field(85, ge=0, le=100)
     daily_limit: int = Field(5, ge=0, le=100)
     mode: Literal["approval", "manual", "automatic"] = "approval"
