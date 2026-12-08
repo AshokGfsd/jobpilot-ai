@@ -51,7 +51,7 @@ def snapshot(profile):
     allowed = {key for fields in SECTIONS.values() for key in fields}
     allowed.update({"preferences", "preferred_roles", "preferred_locations", "experience_years",
                     "work_authorization", "licenses", "expected_salary", "salary_currency",
-                    "salary_period", "resume_section_order"})
+                    "salary_period", "resume_section_order", "approved_resume_rewrites"})
     return {"version": profile.version, "data": {k: v for k, v in profile.data.items() if k in allowed}}
 
 

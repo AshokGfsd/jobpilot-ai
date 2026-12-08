@@ -14,3 +14,5 @@ Additional revision adds notification migration/dispatch regression test, full d
 Previous full audit identified GHSA-82fw-gwwq-j7x9, GHSA-qxg6-89mg-rqv8, GHSA-5gmw-xhrv-c9v3 and GHSA-85c8-ppgw-ccpr. Removed Vitest and its exclusively reachable transitive dependencies from the lockfile instead of forcing a breaking major upgrade. Migrated all existing assertions to Node's built-in test runner and strict assert. Re-run npm ci, full audit, typecheck, unit and browser tests before declaring this revision verified.
 
 Added version-scoped semantic evidence retrieval and current job embedding caching; regression test authored, runtime CI required. External embedding inference remains unverified.
+
+Added owner-reviewed AI paraphrasing workflow and editable imported posting flow, with source binding, profile versioning and stale-match invalidation. New source requires its own CI.

@@ -55,6 +55,18 @@ class JobInput(Input):
         return parsed._replace(fragment="").geturl()
 
 
+class ReviewedJobInput(JobInput):
+    expected_revision: int = Field(ge=0)
+    verified_description: Literal[True]
+
+
+class RewriteApproval(Input):
+    ref: str = Field(min_length=1, max_length=160)
+    source: str = Field(min_length=1, max_length=15000)
+    text: str = Field(min_length=1, max_length=1200)
+    confirm: Literal[True]
+
+
 class ResumeInput(Input):
     template: str = Field(default="software-engineer", min_length=1, max_length=100)
     pages: Literal[1, 2] = 2

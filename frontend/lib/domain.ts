@@ -1,6 +1,6 @@
 export type Values = Record<string, unknown>;
 export interface Match extends Values { score: number; label: string; }
-export interface Job { feed_status?: string; posted_at?: string; last_seen_at?: string; description_is_excerpt?: boolean; id: number; title: string; company: string; description: string; url?: string; location?: string; skills?: string[]; source?: string; match?: Match; created_at: string }
+export interface Job { job_revision?: number; feed_status?: string; posted_at?: string; last_seen_at?: string; description_is_excerpt?: boolean; id: number; title: string; company: string; description: string; url?: string; location?: string; skills?: string[]; source?: string; match?: Match; created_at: string }
 export interface Resume {
   id: number;
   job_id: number;

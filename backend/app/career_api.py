@@ -15,8 +15,8 @@ from .db import get_db
 from .evidence import SECTIONS, profile_evidence
 from .models import (Application, AuditLog, InterviewAnswer, Job, JobMatch, Notification, ProfileDocument,
                      ProfileVersion, Resume, Setting, User)
-from .schemas import Erase, Input, JobInput, ProfileInput, RawEmail, ResumeInput, ResumeUpdate
-from .services import (DEFAULT_WEIGHTS, application_json, audit, import_job, job_json, latest_profile,
+from .schemas import Erase, Input, JobInput, ProfileInput, RawEmail, ResumeInput, ResumeUpdate, ReviewedJobInput, RewriteApproval
+from .services import (DEFAULT_WEIGHTS, application_json, audit, import_job, job_json, latest_profile, update_reviewed_job,
                        lock_user, owned, resume_json, save_profile, settings_for, store_match, store_resume)
 
 router = APIRouter()
@@ -117,6 +117,13 @@ def get_job(job_id: int, user: User = user_dep, db: Session = db_dep):
     return job_json(db, owned(db, Job, user.id, job_id))
 
 
+@router.put("/jobs/{job_id}")
+def review_job(job_id: int, body: ReviewedJobInput, user: User = user_dep, db: Session = db_dep):
+    row = update_reviewed_job(db, user.id, job_id, body)
+    db.commit()
+    return job_json(db, row)
+
+
 @router.post("/jobs/{job_id}/match")
 def match(job_id: int, user: User = user_dep, db: Session = db_dep):
     row = store_match(db, user.id, owned(db, Job, user.id, job_id))
@@ -142,6 +149,45 @@ def get_resume(resume_id: int, user: User = user_dep, db: Session = db_dep):
     return resume_json(db, owned(db, Resume, user.id, resume_id))
 
 
+@router.post("/resumes/{resume_id}/rewrite-suggestions")
+def rewrite_suggestions(resume_id: int, user: User = user_dep, db: Session = db_dep):
+    from .resume import suggest_rewrites
+    from .services import job_data
+    row = owned(db, Resume, user.id, resume_id)
+    profile = owned(db, ProfileVersion, user.id, row.profile_version_id)
+    job = owned(db, Job, user.id, row.job_id)
+    if profile.id != latest_profile(db, user.id).id:
+        raise HTTPException(409, "Generate a resume from the latest profile first")
+    return {"suggestions": suggest_rewrites(profile.data, job_data(job), settings_for(db, user.id)),
+            "requires_review": True}
+
+
+@router.post("/resumes/{resume_id}/approve-rewrite")
+def approve_rewrite(resume_id: int, body: RewriteApproval, user: User = user_dep, db: Session = db_dep):
+    from .resume import REWRITE_SECTIONS, reviewed_rewrites
+    from .evidence import clean
+    lock_user(db, user.id)
+    row = owned(db, Resume, user.id, resume_id)
+    profile = latest_profile(db, user.id)
+    if not profile or profile.id != row.profile_version_id:
+        raise HTTPException(409, "Profile changed; generate a fresh resume")
+    source = next((r for r in profile_evidence(profile.data) if r["ref"] == body.ref), None)
+    if not source or source["section"] not in REWRITE_SECTIONS or source["text"] != body.source:
+        raise HTTPException(422, "The exact source evidence must match")
+    existing = profile.data.get("approved_resume_rewrites", [])
+    existing = [v for v in existing if isinstance(v, dict) and v.get("ref") != body.ref] if isinstance(existing, list) else []
+    candidate = {"ref": body.ref, "source": body.source, "text": clean(body.text), "approved": True}
+    data = {**profile.data, "approved_resume_rewrites": [*existing, candidate]}
+    if body.ref not in reviewed_rewrites(data):
+        raise HTTPException(422, "Invalid reviewed wording")
+    save_profile(db, user.id, ProfileInput(data=data, base_version=profile.version))
+    job = owned(db, Job, user.id, row.job_id)
+    new = store_resume(db, user.id, job, row.template, row.data.get("pages", 2))
+    audit(db, user.id, "resume.rewrite_reviewed", new.id)
+    db.commit()
+    return resume_json(db, new)
+
+
 @router.patch("/resumes/{resume_id}")
 def edit_resume(resume_id: int, body: ResumeUpdate, user: User = user_dep, db: Session = db_dep):
     lock_user(db, user.id)
@@ -165,7 +211,8 @@ def edit_resume(resume_id: int, body: ResumeUpdate, user: User = user_dep, db: S
             elif stripped and sections:
                 sections[-1]["lines"].append(stripped)
         by_pair = {}
-        for item in profile_evidence(profile.data):
+        from .resume import resume_evidence
+        for item in resume_evidence(profile.data):
             by_pair.setdefault((item["section"], item["text"]), item)
         evidence = []
         seen_pairs = set()

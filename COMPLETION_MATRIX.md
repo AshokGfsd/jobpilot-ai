@@ -25,3 +25,5 @@ Not yet verified or not fully implemented: real employer-authorized submission (
 - Replaced vulnerable Vitest/Tinypool toolchain with Node 22 native tests, preserving all existing test cases. Removed unreachable dependencies from lockfile, retaining exact versions/integrity for remaining packages. Full audit and CI verification required.
 
 - Semantic retrieval now reuses version-scoped approved evidence indexes in matching/resume/interview, with current-job vector caching and invalidation on feed refresh. Historical job snapshots use their own query, not the current job cache. Index chunks exclude contact and arbitrary unapproved fields. New mocked regression test requires CI.
+
+- Added source-bound AI wording suggestions, explicit human approval, new profile version and new draft; earlier resumes remain unchanged. Model suggestions are never silently exported as facts. Added editable verified manual/email posting flow with revision check, snapshot preservation and match/embedding invalidation. New regression test requires CI; live Ollama paraphrase quality is not certified.

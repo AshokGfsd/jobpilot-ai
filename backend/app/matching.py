@@ -69,7 +69,7 @@ def _eligibility(profile, job):
         checks["job_open"] = "fail"
     elif job.get("feed_status") == "not_seen":
         checks["job_open"] = "unknown"
-    if job.get("description_is_excerpt") is True:
+    if job.get("description_is_excerpt") is True or job.get("alert_review_required") is True:
         checks["complete_description"] = "unknown"
     state = "fail" if "fail" in checks.values() else "unknown" if "unknown" in checks.values() or not checks else "pass"
     return {"status": state, "checks": checks, "automatic_submission_eligible": state == "pass"}

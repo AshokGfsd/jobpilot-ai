@@ -137,6 +137,46 @@ def import_job(db, user_id, job, source="manual"):
     return row
 
 
+def update_reviewed_job(db, user_id, job_id, body):
+    lock_user(db, user_id)
+    row = owned(db, Job, user_id, job_id, lock=True)
+    if row.source not in {"manual", "email"}:
+        raise HTTPException(409, "Only manually imported or email jobs can be edited")
+    if row.details.get("job_revision", 0) != body.expected_revision:
+        raise HTTPException(409, "Job changed; reload it before editing")
+    if body.company.casefold() == "unspecified employer":
+        raise HTTPException(422, "Verify the actual employer before saving")
+    if row.source == "email" and not body.url:
+        raise HTTPException(422, "Include the verified HTTPS posting URL")
+    values = body.model_dump(exclude={"expected_revision", "verified_description"})
+    fingerprint = hashlib.sha256("\n".join(" ".join(values[k].casefold().split())
+                            for k in ("company", "title", "location", "description")).encode()).hexdigest()
+    duplicates = [Job.fingerprint == fingerprint]
+    if body.url:
+        duplicates.append(Job.url == body.url)
+    if db.scalar(select(Job.id).where(Job.user_id == user_id, Job.id != row.id, or_(*duplicates)).limit(1)):
+        raise HTTPException(409, "This posting already exists")
+    for application in db.scalars(select(Application).where(Application.job_id == row.id)):
+        if not application.snapshot.get("job"):
+            application.snapshot = {**application.snapshot, "job": job_data(row)}
+    company = db.scalar(select(Company).where(Company.user_id == user_id, Company.name == body.company))
+    if company is None:
+        company = Company(user_id=user_id, name=body.company)
+        db.add(company)
+        db.flush()
+    for key in ("title", "company", "description", "location", "url", "skills"):
+        setattr(row, key, values[key])
+    row.company_id, row.fingerprint = company.id, fingerprint
+    row.details = {**row.details, "description_is_excerpt": False, "alert_review_required": False,
+                   "owner_verified_description": True, "job_revision": body.expected_revision + 1}
+    db.execute(delete(JobMatch).where(JobMatch.job_id == row.id))
+    from .memory import JobEmbedding
+    db.execute(delete(JobEmbedding).where(JobEmbedding.job_id == row.id))
+    audit(db, user_id, "job.reviewed", row.id)
+    db.flush()
+    return row
+
+
 def refresh_feed_presence(db, user_id, source, board, seen):
     """Absence from a bounded successful feed is uncertain, never proof of closure."""
     for job in db.scalars(select(Job).where(Job.user_id == user_id, Job.source == source)):
