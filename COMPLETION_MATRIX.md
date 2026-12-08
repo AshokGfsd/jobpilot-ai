@@ -21,3 +21,5 @@ Not yet verified or not fully implemented: real employer-authorized submission (
 
 - Implemented opt-in generic email/Telegram notices with persistent per-channel delivery claims and migration 0003. No actual external deliveries performed; credentials and live confirmation are required.
 - Added separate full npm/Python audit gate and isolated database backup/restore row-count validation to CI; actual output required before claiming remediation or recovery success.
+
+- Replaced vulnerable Vitest/Tinypool toolchain with Node 22 native tests, preserving all existing test cases. Removed unreachable dependencies from lockfile, retaining exact versions/integrity for remaining packages. Full audit and CI verification required.

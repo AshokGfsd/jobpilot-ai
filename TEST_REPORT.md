@@ -9,3 +9,6 @@ Release remains blocked on complete authorized provider integration, full depend
 Additional revision: optional MCP career operations with locally checked eligibility/resume text; configurable question counts and stale pack protection. Fresh CI required; no live model or transport test results claimed for these additions.
 
 Additional revision adds notification migration/dispatch regression test, full dependency audit and isolated restore CI checks. External channel live tests and latest CI are not yet verified. Full dependency remediation is not claimed.
+
+## Security remediation revision
+Previous full audit identified GHSA-82fw-gwwq-j7x9, GHSA-qxg6-89mg-rqv8, GHSA-5gmw-xhrv-c9v3 and GHSA-85c8-ppgw-ccpr. Removed Vitest and its exclusively reachable transitive dependencies from the lockfile instead of forcing a breaking major upgrade. Migrated all existing assertions to Node's built-in test runner and strict assert. Re-run npm ci, full audit, typecheck, unit and browser tests before declaring this revision verified.

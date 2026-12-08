@@ -7,7 +7,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run lib",
+    "test": "node --experimental-transform-types --test lib/*.test.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {
@@ -27,7 +27,6 @@
     "typescript": "~5.9.3",
     "autoprefixer": "^10.4.0",
     "postcss": "^8.5.0",
-    "tailwindcss": "^3.4.17",
-    "vitest": "^3.2.4"
+    "tailwindcss": "^3.4.17"
   }
 }
