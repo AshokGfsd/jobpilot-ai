@@ -4,7 +4,7 @@ from collections.abc import Mapping
 
 
 SECTIONS = {
-    "Contact": {"name": (), "email": (), "phone": (), "location": (), "portfolio": (), "github": ()},
+    "Contact": {"name": (), "email": (), "phone": (), "location": (), "portfolio": (), "github": (), "linkedin": ()},
     "Summary": {"summary": ()},
     "Skills": {"skills": ("name",), "technical_skills": ("name",), "soft_skills": ("name",),
                "languages": ("name",), "frameworks": ("name",), "tools": ("name",)},
@@ -12,8 +12,8 @@ SECTIONS = {
                    "experiences": ("title", "role", "company", "start_date", "end_date", "description"),
                    "internships": ("title", "role", "company", "start_date", "end_date", "description")},
     "Projects": {"projects": ("name", "title", "description", "technologies", "url", "github")},
-    "Education": {"education": ("degree", "field", "institution", "start_date", "end_date", "year")},
-    "Certifications": {"certifications": ("name", "issuer", "date")},
+    "Education": {"education": ("degree", "field", "institution", "start_date", "end_date", "year", "gpa", "description")},
+    "Certifications": {"certifications": ("name", "issuer", "date", "start_date", "end_date", "description")},
     "Achievements": {"achievements": ("name", "description")},
 }
 ALIASES = {"js": "javascript", "ts": "typescript", "postgres": "postgresql", "nodejs": "node.js",

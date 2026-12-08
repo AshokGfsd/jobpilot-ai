@@ -2,12 +2,13 @@
 import {useEffect,useRef,useState} from "react";
 import {Download, Plus, Search, Trash2, Upload} from "lucide-react";
 import {api} from "@/lib/api";
+import {mergeImportedProfile,pruneSkillCategories} from "@/lib/profile-import";
 import {date,pretty,type Profile,type Values} from "@/lib/domain";
 import {Empty,Facts,Field,Head,Load,useAction,useData} from "./shared";
 import {Button} from "./ui/button";
 
-const groups:Record<string,string[]>={projects:["name","description","technologies","github","url"],experience:["title","company","start_date","end_date","description"],internships:["title","company","start_date","end_date","description"],education:["degree","field","institution","start_date","end_date"],certifications:["name","issuer","date"],achievements:["name","description"],screening_answers:["question","answer","approved"]};
-const basic=["name","email","phone","location","github","portfolio","summary","experience_years","work_authorization","current_salary","expected_salary","salary_currency","notice_period","work_mode","employment_type","career_goals"];
+const groups:Record<string,string[]>={projects:["name","description","technologies","github","url"],experience:["title","company","start_date","end_date","description"],internships:["title","company","start_date","end_date","description"],education:["degree","field","institution","start_date","end_date","gpa","description"],certifications:["name","issuer","date","start_date","end_date","description"],achievements:["name","description"],screening_answers:["question","answer","approved"]};
+const basic=["name","email","phone","location","github","linkedin","portfolio","summary","experience_years","work_authorization","current_salary","expected_salary","salary_currency","notice_period","work_mode","employment_type","career_goals"];
 const lists=["skills","soft_skills","languages","frameworks","tools","preferred_roles","preferred_companies","preferred_locations"];
 const preferenceKeys=["preferred_roles","preferred_locations","work_mode","expected_salary","salary_currency","current_salary","notice_period","employment_type","career_goals"] as const;
 
@@ -35,7 +36,7 @@ function prepareProfileForSave(raw:Values):Values{
     if(Object.keys(remaining).length===0)delete next.preferences;
     else next.preferences=remaining;
   }
-  return next;
+  return pruneSkillCategories(next);
 }
 
 function toCsv(value:unknown):string{
@@ -48,12 +49,12 @@ function parseCsv(raw:string):string[]{
 function Entries({name,fields,rows,update}:{name:string,fields:string[],rows:Values[],update:(rows:Values[])=>void}){
   const textFields=fields.filter(f=>f!=="approved");
   const hasApproved=fields.includes("approved");
-  return <details className="disclosure"><summary>{pretty(name)} <small>{rows.length}</small></summary>{rows.map((row,i)=><fieldset key={i} className="entry"><legend>{pretty(name)} {i+1}</legend><div className="form-grid">{textFields.map(f=><Field key={f} label={pretty(f)}>{f==="description"||f==="answer"?<textarea value={String(row[f]??"")} onChange={e=>update(rows.map((x,j)=>j===i?{...x,[f]:e.target.value}:x))}/>:<input value={String(row[f]??"")} onChange={e=>update(rows.map((x,j)=>j===i?{...x,[f]:e.target.value}:x))}/>}</Field>)}</div>{hasApproved&&<label className="check"><input type="checkbox" checked={Boolean(row.approved)} onChange={e=>update(rows.map((x,j)=>j===i?{...x,approved:e.target.checked}:x))}/>Approved for applications</label>}<Button type="button" variant="ghost" onClick={()=>update(rows.filter((_,j)=>j!==i))}><Trash2 size={15}/>Remove entry</Button></fieldset>)}<Button type="button" variant="outline" onClick={()=>update([...rows,hasApproved?{approved:false}:{}])}><Plus size={15}/>Add entry</Button></details>;
+  return <details className="disclosure"><summary>{pretty(name)} <small>{rows.length}</small></summary>{rows.map((row,i)=><fieldset key={i} className="entry"><legend>{pretty(name)} {i+1}</legend><div className="form-grid">{textFields.map(f=>f==="technologies"?<CommaListInput key={f} label="Technologies (comma-separated)" value={row[f]} onChange={items=>update(rows.map((x,j)=>j===i?{...x,[f]:items}:x))}/>:<Field key={f} label={pretty(f)}>{f==="description"||f==="answer"?<textarea value={String(row[f]??"")} onChange={e=>update(rows.map((x,j)=>j===i?{...x,[f]:e.target.value}:x))}/>:<input value={String(row[f]??"")} onChange={e=>update(rows.map((x,j)=>j===i?{...x,[f]:e.target.value}:x))}/>}</Field>)}</div>{hasApproved&&<label className="check"><input type="checkbox" checked={Boolean(row.approved)} onChange={e=>update(rows.map((x,j)=>j===i?{...x,approved:e.target.checked}:x))}/>Approved for applications</label>}<Button type="button" variant="ghost" onClick={()=>update(rows.filter((_,j)=>j!==i))}><Trash2 size={15}/>Remove entry</Button></fieldset>)}<Button type="button" variant="outline" onClick={()=>update([...rows,hasApproved?{approved:false}:{}])}><Plus size={15}/>Add entry</Button></details>;
 }
 
 function Editor({profile,reload}:{profile:Profile,reload:()=>void}){
   const [data,setData]=useState<Values>(()=>normalizeProfileData(profile.data??{})),[draft,setDraft]=useState(""),[file,setFile]=useState<File|null>(null);
-  const [suggested,setSuggested]=useState<Values|null>(null),[requiresApproval,setRequiresApproval]=useState(false),[appliedNotice,setAppliedNotice]=useState("");
+  const [suggested,setSuggested]=useState<Values|null>(null),[requiresApproval,setRequiresApproval]=useState(false),[appliedNotice,setAppliedNotice]=useState(""),[warnings,setWarnings]=useState<string[]>([]);
   const action=useAction(),upload=useAction();
   useEffect(()=>{setData(normalizeProfileData(profile.data??{}));},[profile.version,profile.data]);
   const update=(key:string,v:unknown)=>setData(old=>({...old,[key]:v}));
@@ -61,34 +62,16 @@ function Editor({profile,reload}:{profile:Profile,reload:()=>void}){
   function applySuggested(){
     if(!suggested)return;
     const normalized=normalizeProfileData(suggested);
-    setData(old=>{
-      const next:Values={...old};
-      for(const [k,v] of Object.entries(normalized)){
-        if(k==="preferences")continue;
-        if(Array.isArray(v)){
-          const existing=Array.isArray(old[k])?(old[k] as unknown[]).map(String):[];
-          const seen=new Set(existing.map(s=>s.toLowerCase()));
-          const merged=[...existing];
-          for(const item of v){
-            const text=String(item).trim();
-            if(text&&!seen.has(text.toLowerCase())){seen.add(text.toLowerCase());merged.push(text);}
-          }
-          next[k]=merged;
-        }else if(v!==undefined&&v!==null&&String(v).trim()!==""){
-          next[k]=v;
-        }
-      }
-      return next;
-    });
-    setAppliedNotice("Extracted details applied to your local draft. Review and save your profile to approve.");
+    setData(old=>mergeImportedProfile(old,normalized));
+    setAppliedNotice("Extracted details merged into your local draft. Existing nonempty fields were kept; compare the preview and update any conflicts before approval.");
   }
 
-  return <><section className="panel"><h2>Import a resume</h2><p className="muted">Extract PDF or DOCX text and review the details before approving your profile.</p><div className="toolbar"><input aria-label="Resume file" type="file" accept=".pdf,.docx" onChange={e=>setFile(e.target.files?.[0]??null)}/><Button type="button" variant="outline" disabled={!file||upload.busy} onClick={()=>void upload.run(async()=>{const f=new FormData();f.set("file",file!);const r=await api<{text:string;suggested_profile?:Values;profile?:Values;requires_approval?:boolean}>("/profile/import","POST",f);setDraft(r.text);setSuggested(r.suggested_profile??r.profile??null);setRequiresApproval(Boolean(r.requires_approval));setAppliedNotice("");})}><Upload size={15}/>Extract text</Button></div>{upload.feedback}{draft&&<Field label="Extracted resume text for your review"><textarea rows={8} readOnly value={draft}/></Field>}{suggested&&Object.keys(suggested).length>0&&<div className="disclosure"><h3>Extracted profile suggestions</h3>{requiresApproval&&<p className="muted">These extracted details require your review and are not saved until you approve your profile.</p>}<Facts value={suggested}/><div className="toolbar"><Button type="button" variant="outline" onClick={applySuggested}>Apply extracted details to draft</Button></div>{appliedNotice&&<div role="status" className="feedback">{appliedNotice}</div>}</div>}</section>
+  return <><section className="panel"><h2>Import a resume</h2><p className="muted">Extract PDF or DOCX text and review the details before approving your profile.</p><div className="toolbar"><input aria-label="Resume file" type="file" accept=".pdf,.docx" onChange={e=>{setFile(e.target.files?.[0]??null);setDraft("");setSuggested(null);setWarnings([]);setAppliedNotice("");}}/><Button type="button" variant="outline" disabled={!file||upload.busy} onClick={()=>void upload.run(async()=>{const f=new FormData();f.set("file",file!);setDraft("");setSuggested(null);setWarnings([]);setAppliedNotice("");const r=await api<{text:string;suggested_profile?:Values;profile?:Values;requires_approval?:boolean;extraction_warnings?:string[]}>("/profile/import","POST",f);setDraft(r.text);setSuggested(r.suggested_profile??r.profile??null);setRequiresApproval(Boolean(r.requires_approval));setWarnings(r.extraction_warnings??[]);setAppliedNotice("");})}><Upload size={15}/>{upload.busy?"Extracting profile…":"Extract profile"}</Button></div>{upload.feedback}{draft&&<Field label="Extracted resume text for your review"><textarea rows={8} readOnly value={draft}/></Field>}{suggested&&Object.keys(suggested).length>0&&<div className="disclosure"><h3>Extracted profile suggestions</h3>{requiresApproval&&<p className="muted">These extracted details require your review and are not saved until you approve your profile.</p>}{warnings.length>0&&<div role="status" className="feedback"><b>Review required</b><ul>{warnings.map(w=><li key={w}>{w}</li>)}</ul></div>}<Facts value={suggested}/><div className="toolbar"><Button type="button" variant="outline" onClick={applySuggested}>Apply extracted details to draft</Button></div>{appliedNotice&&<div role="status" className="feedback">{appliedNotice}</div>}</div>}</section>
     <form className="panel" onSubmit={e=>{e.preventDefault();void action.run(async()=>{await api("/profile","PUT",{data:prepareProfileForSave(data),base_version:profile.version});reload();},"Profile saved and approved.");}}><div className="panel-title"><h2>Professional profile</h2><span className="pill">{profile.version?"Approved version "+profile.version:"New profile"}</span></div>
-    <div className="form-grid">{basic.slice(0,6).map(f=><Field key={f} label={pretty(f)}><input type={f==="email"?"email":"text"} required={f==="name"} value={String(data[f]??"")} onChange={e=>update(f,e.target.value)}/></Field>)}</div><Field label="Professional summary"><textarea rows={3} value={String(data.summary??"")} onChange={e=>update("summary",e.target.value)}/></Field>
-    <SkillFields data={data} update={update}/>
+    <div className="form-grid">{basic.slice(0,7).map(f=><Field key={f} label={pretty(f)}><input type={f==="email"?"email":"text"} required={f==="name"} value={String(data[f]??"")} onChange={e=>update(f,e.target.value)}/></Field>)}</div><Field label="Professional summary"><textarea rows={3} value={String(data.summary??"")} onChange={e=>update("summary",e.target.value)}/></Field>
+    <SkillFields data={data} update={update}/>{data.skill_categories&&typeof data.skill_categories==="object"&&!Array.isArray(data.skill_categories)?<details className="disclosure"><summary>Imported skill categories</summary><p className="muted">Reference grouping from the resume. Edit the main Skills field to change the approved matching skills.</p><Facts value={pruneSkillCategories(data).skill_categories}/></details>:null}
     {Object.entries(groups).map(([name,fields])=><Entries key={name} name={name} fields={fields} rows={Array.isArray(data[name])?(data[name] as unknown[]).map(v=>typeof v==="object"&&v!==null?v as Values:{[fields[0]]:String(v)}):[]} update={v=>update(name,v)}/>)}
-    <details className="disclosure"><summary>Career preferences</summary><div className="form-grid">{basic.slice(7).map(f=><Field key={f} label={pretty(f)}><input value={String(data[f]??"")} onChange={e=>update(f,e.target.value)}/></Field>)}<CommaListInput label="Resume section order (comma-separated)" value={data.resume_section_order} onChange={items=>update("resume_section_order",items)}/></div></details>
+    <details className="disclosure"><summary>Career preferences</summary><div className="form-grid">{basic.slice(8).map(f=><Field key={f} label={pretty(f)}><input value={String(data[f]??"")} onChange={e=>update(f,e.target.value)}/></Field>)}<CommaListInput label="Resume section order (comma-separated)" value={data.resume_section_order} onChange={items=>update("resume_section_order",items)}/></div></details>
     {action.feedback}<Button disabled={action.busy}>{action.busy?"Saving…":"Approve and save profile"}</Button></form></>;
 }
 

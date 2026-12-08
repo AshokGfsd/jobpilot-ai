@@ -1,11 +1,11 @@
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 
 from .document_worker import MAX_UPLOAD
-from .evidence import clean, mentions
+from .evidence import mentions
+from .resume_sections import extract_profile
 from .matching import COMMON_SKILLS
 
 
@@ -19,11 +19,7 @@ def parse_resume(filename, contents):
         text = json.loads(parsed.stdout)
     except (subprocess.SubprocessError, ValueError):
         raise ValueError("Could not safely read this file. Provide a text-based PDF or DOCX of up to 30 pages.") from None
-    lines = [clean(line) for line in text.splitlines() if clean(line)]
-    email = re.search(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", text)
-    profile = {"skills": [s for s in COMMON_SKILLS if mentions(text, s)]}
-    if email:
-        profile["email"] = email.group()
-    if lines and 2 <= len(lines[0].split()) <= 5 and len(lines[0]) < 80 and "@" not in lines[0]:
-        profile["name"] = lines[0]
-    return {"text": text, "profile": profile, "suggested_profile": profile, "requires_approval": True}
+    fallback = [s for s in COMMON_SKILLS if mentions(text, s)]
+    profile, warnings = extract_profile(text, fallback)
+    return {"text": text, "profile": profile, "suggested_profile": profile,
+            "requires_approval": True, "extraction_warnings": warnings}
