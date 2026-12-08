@@ -53,7 +53,9 @@ def connection(name):
     url, token = os.getenv(key+"_URL",""), os.getenv(key+"_TOKEN","")
     try:
         p = urlsplit(url)
-        if p.scheme != "https" or not p.hostname or p.username or p.password or p.query or p.fragment or not p.path:
+        local_docker = (name == "LinkedIn" and os.getenv("LINKEDIN_MCP_DOCKER") == "1"
+                        and url == "http://linkedin-mcp:8080/mcp")
+        if (p.scheme != "https" and not local_docker) or not p.hostname or p.username or p.password or p.query or p.fragment or not p.path:
             raise ValueError()
     except ValueError:
         raise ValueError("Configure a trusted HTTPS community MCP endpoint") from None
@@ -108,6 +110,8 @@ def candidate_args(name, tool, search):
         return {"query":role,"city":location,"limit":20,"page":1}
     if name == "Foundit":
         return {"search_terms":[role],"locations":[location],"max_jobs_per_search":20}
+    if name == "LinkedIn":
+        return {"keywords":role,"location":location,"max_pages":1}
     return {"keyword":role,"keywords":role,"query":role,"search_term":role,"searchTerm":role,
             "job_title":role,"location":location,"city":location,"limit":20,"page":1,
             "results_wanted":20,"max_results":20,"count":20,"jobs_per_page":20}

@@ -24,6 +24,7 @@ x-data-env: &data-env
   HEADCOUNT_LABS_MCP_ENABLED: ${HEADCOUNT_LABS_MCP_ENABLED:-1}
   THEIRSTACK_MCP_ENABLED: ${THEIRSTACK_MCP_ENABLED:-0}
   LINKEDIN_MCP_ENABLED: ${LINKEDIN_MCP_ENABLED:-0}
+  LINKEDIN_MCP_DOCKER: ${LINKEDIN_MCP_DOCKER:-0}
   NAUKRI_MCP_ENABLED: ${NAUKRI_MCP_ENABLED:-0}
   FOUNDIT_MCP_ENABLED: ${FOUNDIT_MCP_ENABLED:-0}
   JOBSPY_MCP_ENABLED: ${JOBSPY_MCP_ENABLED:-0}
@@ -133,6 +134,7 @@ services:
       retries: 10
   backend:
     <<: [*service, *api-image]
+    networks: [default, linkedin-private]
     build:
       context: .
       dockerfile: backend/Dockerfile
@@ -154,6 +156,7 @@ services:
       retries: 12
   celery-worker:
     <<: [*service, *api-image]
+    networks: [default, linkedin-private]
     environment:
       <<: *data-env
       AUTO_ONLINE_DISCOVERY: ${AUTO_ONLINE_DISCOVERY:-0}
@@ -184,6 +187,26 @@ services:
     depends_on:
       redis: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
+  linkedin-mcp:
+    <<: *service
+    profiles: ["linkedin"]
+    image: stickerdaniel/linkedin-mcp-server:4.32.0
+    networks: [linkedin-private]
+    environment:
+      LINKEDIN_MCP_HTTP_TOKEN: ${LINKEDIN_MCP_TOKEN:-}
+      FASTMCP_HTTP_ALLOWED_HOSTS: '["linkedin-mcp","localhost","127.0.0.1"]'
+      LOG_LEVEL: WARNING
+    command: ["--transport","streamable-http","--host","0.0.0.0","--port","8080","--path","/mcp","--no-auto-import","--browser-idle-timeout","60","--login-inline-wait","0"]
+    volumes: [linkedin-session:/home/pwuser/.linkedin-mcp]
+    shm_size: "256m"
+    mem_limit: 2g
+    cpus: 2.0
+    healthcheck:
+      test: ["CMD","python","-c","import socket; socket.create_connection(('127.0.0.1',8080),3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
   frontend:
     <<: *service
     build: ./frontend
@@ -208,7 +231,12 @@ services:
       backend: {condition: service_healthy}
       frontend: {condition: service_healthy}
 
+networks:
+  linkedin-private:
+    driver: bridge
+
 volumes:
+  linkedin-session:
   pgdata:
   redisdata:
   models:

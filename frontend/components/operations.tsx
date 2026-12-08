@@ -34,6 +34,8 @@ function McpSourceCard({p,reload}:{p:Provider;reload:()=>void}){
   return <article className="panel"><div className="panel-title"><h2>{p.name}</h2><span className="pill">{state}</span></div>
     <p>{p.kind==="public"?"Official MCP · No login required":p.kind==="restricted"?"Official MCP · Supported client only":p.kind==="key"?"Official MCP · API-key authorization":"Community MCP · Authorized hosting required"}</p>
     <p className="muted">{signedIn?"Account authorized · Search access verified on synchronization":p.mcp_status}</p>
+    {p.name==="LinkedIn"&&<p className="muted">Optional private Docker connector. Browser session, not OAuth. Use the server setup guide after verifying platform permission.</p>}
+    {p.name==="LinkedIn"&&<a className="text-link" href="https://github.com/AshokGfsd/jobpilot-ai/blob/chatgpt/jobpilot-hardening/LINKEDIN_SETUP.md" target="_blank" rel="noreferrer">Docker setup and sign-in guide</a>}
     {p.oauth_supported&&<p className="muted">{signedIn?"Signed in":p.oauth_state==="pending"||p.oauth_state==="exchanging"?"Login pending":p.oauth_state==="expired"||p.oauth_state==="error"?"Reconnect account":"Account login available"}{p.name==="TheirStack"||p.name==="Headcount Labs"?" · Authenticated searches may use your account credits.":""}</p>}
     <div className="toolbar">
       {p.oauth_supported&&(!signedIn||p.connection_state==="error")&&<Button disabled={act.busy||!p.oauth_ready} onClick={login}>{signedIn||p.oauth_state==="expired"||p.oauth_state==="error"?"Reconnect account":"Sign in & authorize"}</Button>}

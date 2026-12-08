@@ -27,3 +27,7 @@ The callback is single-use and bound to the originating browser cookie and curre
 ### Himalayas web OAuth
 
 For hosted HTTPS workspaces prefer the advertised Client ID Metadata Document (CIMD) flow over dynamic registration. Himalayas documents dynamic registration with loopback redirects. If CIMD is not advertised, fail closed and offer the public job-search connection instead. The account login button now reports safe OAuth setup errors (including HTTP status), not remote response bodies. A live login depends on the provider accepting the workspace's publicly reachable HTTPS client metadata document and callback. See https://github.com/Himalayas-App/himalayas-mcp#authentication .
+
+## Optional LinkedIn container
+
+See [LINKEDIN_SETUP.md](LINKEDIN_SETUP.md) for the pinned private Compose service and setup/login/status commands. Authorization is required. Schema verification and live job import are distinct.

@@ -53,3 +53,26 @@ def test_key_and_private_endpoint(monkeypatch):
         connection("Foundit")
     monkeypatch.setenv("FOUNDIT_MCP_URL","https://example.org/mcp")
     assert connection("Foundit")[0] == "https://example.org/mcp"
+
+
+def test_linkedin_docker_endpoint_is_exact_and_permission_gated(monkeypatch):
+    monkeypatch.setenv("LINKEDIN_MCP_ENABLED","1")
+    monkeypatch.setenv("LINKEDIN_MCP_DOCKER","1")
+    monkeypatch.setenv("LINKEDIN_MCP_PERMISSION_REF","synthetic-authorization")
+    monkeypatch.setenv("LINKEDIN_MCP_TOKEN","x"*32)
+    monkeypatch.setenv("LINKEDIN_MCP_URL","http://linkedin-mcp:8080/mcp")
+    assert connection("LinkedIn")[0] == "http://linkedin-mcp:8080/mcp"
+    monkeypatch.setenv("LINKEDIN_MCP_URL","http://evil.example/mcp")
+    with pytest.raises(ValueError):
+        connection("LinkedIn")
+    monkeypatch.setenv("LINKEDIN_MCP_URL","http://linkedin-mcp:8080/mcp")
+    monkeypatch.setenv("LINKEDIN_MCP_DOCKER","0")
+    with pytest.raises(ValueError):
+        connection("LinkedIn")
+
+
+def test_linkedin_bounded_search_schema():
+    schema={"type":"object","properties":{"keywords":{"type":"string"},"location":{"type":"string"},
+        "max_pages":{"type":"integer","minimum":1,"maximum":10}},"required":["keywords"],"additionalProperties":False}
+    assert search_arguments("LinkedIn","search_jobs",schema,{"roles":["React developer"],"locations":["Chennai"]}) == {
+        "keywords":"React developer","location":"Chennai","max_pages":1}
