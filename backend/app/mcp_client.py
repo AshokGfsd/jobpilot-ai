@@ -20,9 +20,12 @@ async def _call(name, arguments):
             return items if name == "search_jobs" else items[0] if len(items) == 1 else None
 
 
-def discover(provider, board):
+def discover(provider, board, search=None):
     try:
-        return asyncio.run(_call("search_jobs", {"config": {"provider": provider, "board": board}}))
+        config = {"provider": provider, "board": board}
+        if search is not None:
+            config["search"] = search
+        return asyncio.run(_call("search_jobs", {"config": config}))
     except Exception as exc:
         raise ValueError("Private discovery tool unavailable") from exc
 

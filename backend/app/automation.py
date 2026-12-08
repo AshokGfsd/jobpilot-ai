@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -8,7 +8,8 @@ from sqlalchemy import select, update
 from .auth import current_user
 from .db import get_db
 from .operations import AutomationRule, AutomationRun, utcnow
-from .providers import FEEDS
+from .providers import FEEDS, ONLINE, enabled
+from .operations import Provider
 from .resume import TEMPLATES
 
 router = APIRouter()
@@ -18,7 +19,7 @@ WORK = ("discovery", "matching", "resumes", "interviews", "applications")
 class Rules(BaseModel):
     model_config = ConfigDict(extra="forbid")
     interval_hours: int = Field(6, ge=1, le=168)
-    providers: list[str] = Field(default_factory=list, max_length=5)
+    providers: list[str] = Field(default_factory=list, max_length=8)
     minimum_score: int = Field(85, ge=0, le=100)
     daily_limit: int = Field(5, ge=0, le=100)
     mode: Literal["approval", "manual", "automatic"] = "approval"
@@ -88,6 +89,53 @@ def queue(db, uid, action):
     db.add(run)
     db.flush()
     return run
+
+
+def configure_online(db, uid, rule):
+    names = [name for name in ONLINE if enabled(name)]
+    for name in names:
+        row = db.scalar(select(Provider).where(Provider.user_id == uid, Provider.name == name))
+        if row is None:
+            db.add(Provider(user_id=uid, name=name, board="profile"))
+    cfg = Rules(**rule.rules)
+    cfg.providers = list(dict.fromkeys([*cfg.providers, *names]))
+    if "discovery" not in cfg.actions:
+        cfg.actions = [*cfg.actions, "discovery"]
+    rule.rules = cfg.model_dump()
+    return names
+
+
+def bootstrap_online(db, uid):
+    # Never overwrite an existing stopped or paused user schedule.
+    rule = rule_for(db, uid)
+    if rule is not None:
+        return rule
+    rule = ensure_rule(db, uid)
+    rule.rules = Rules(actions=["discovery"], mode="approval", interval_hours=6).model_dump()
+    configure_online(db, uid, rule)
+    rule.state = "running"
+    rule.next_run = utcnow()
+    return rule
+
+
+@router.post("/automation/start-online-discovery")
+def start_online_discovery(user=Depends(current_user), db=Depends(get_db)):
+    rule = ensure_rule(db, user.id)
+    if rule.state in ("paused","emergency-stop"):
+        raise HTTPException(409,"Resume automation explicitly before starting discovery")
+    if rule.state != "running":
+        cfg = Rules(**rule.rules)
+        cfg.actions = ["discovery"]
+        cfg.mode = "approval"
+        rule.rules = cfg.model_dump()
+    names = configure_online(db, user.id, rule)
+    if not names:
+        raise HTTPException(409,"No online search provider is enabled")
+    rule.state = "running"
+    rule.next_run = utcnow() + timedelta(hours=Rules(**rule.rules).interval_hours)
+    run = queue(db, user.id, "discovery")
+    db.commit()
+    return {"id":run.id,"status":run.status,"providers":names}
 
 
 @router.get("/automation")

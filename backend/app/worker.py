@@ -10,7 +10,7 @@ from sqlalchemy import func, or_, select, update
 from .automation import Rules, queue, rule_for
 from .db import SessionLocal
 from .intelligence import validate_resume
-from .models import Application, Job, JobMatch, ProfileVersion, Resume
+from .models import Application, Job, JobMatch, ProfileVersion, Resume, User
 from .operations import AutomationRule, AutomationRun, Provider, utcnow
 from .providers import sync
 from .services import (app_event, audit, job_data, latest_profile, lock_user, notify, owned,
@@ -46,6 +46,10 @@ def tick():
                 for application in interrupted:
                     app_event(db, application, "submission_unverified",
                               "Interrupted submission; verify employer outcome before any new attempt")
+        if os.getenv("AUTO_ONLINE_DISCOVERY") == "1":
+            from .automation import bootstrap_online
+            for uid in db.scalars(select(User.id).where(~User.id.in_(select(AutomationRule.user_id)))):
+                bootstrap_online(db, uid)
         due = db.scalars(select(AutomationRule).where(AutomationRule.state == "running",
                     AutomationRule.next_run <= now).with_for_update(skip_locked=True))
         for rule in due:
@@ -406,7 +410,11 @@ def advance(uid, submission_adapter=None):
                 run = db.get(AutomationRun, rid, with_for_update=True)
                 if not run or run.status != "running":
                     return
-                count += sync_alert_mail(db, uid)
+                try:
+                    with db.begin_nested():
+                        count += sync_alert_mail(db, uid)
+                except ValueError:
+                    notify(db, uid, "alert_mail_unavailable", "Job alert mailbox unavailable; online discovery continues.")
         if action == "matching" and os.getenv("AUTO_MEMORY_INDEX") == "1":
             from .memory import ensure_memory_index
             try:

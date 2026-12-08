@@ -27,8 +27,9 @@ class Snapshot(BaseModel):
 
 
 class Board(BaseModel):
-    provider: Literal["Greenhouse","Lever","Ashby","Remotive","Adzuna"]
+    provider: Literal["Greenhouse","Lever","Ashby","Remotive","Adzuna","Jobicy","Jooble","Google Jobs"]
     board: str = Field(pattern=SLUG)
+    search: dict[str, list[str]] | None = None
 
 
 @server.tool()
@@ -67,7 +68,7 @@ for tool_name, field in [("get_skills","skills"),("get_projects","projects"),("g
 def search_jobs(config: Board) -> list[JobInput]:
     """Read published jobs from one configured board."""
     with httpx.Client(timeout=15, trust_env=False) as client:
-        return [JobInput(**item) for item in fetch_board(config.provider, config.board, client)]
+        return [JobInput(**item) for item in fetch_board(config.provider, config.board, client, config.search)]
 
 
 @server.tool()

@@ -14,6 +14,7 @@ from sqlalchemy import select
 from .auth import current_user
 from .db import get_db
 from .operations import Provider, utcnow
+from .online_jobs import ONLINE, available, fetch_online, search_terms, refresh_jobicy_status
 
 router = APIRouter()
 FEEDS = {
@@ -22,6 +23,9 @@ FEEDS = {
     "Ashby": "https://api.ashbyhq.com/posting-api/job-board/{}?includeCompensation=true",
     "Remotive": "https://remotive.com/api/remote-jobs",
     "Adzuna": "https://api.adzuna.com/v1/api/jobs/{}/search/1",
+    "Jobicy": "https://jobicy.com/api/jobs",
+    "Jooble": "https://jooble.org/api/",
+    "Google Jobs": "https://serpapi.com/search.json",
 }
 MANUAL = ("LinkedIn", "Indeed", "Naukri", "Foundit", "Instahyre", "Cutshort", "Wellfound",
           "Hirist", "Internshala", "Glassdoor", "Company careers")
@@ -30,6 +34,8 @@ MAX_BYTES = 8 * 1024 * 1024
 
 
 def enabled(name):
+    if name in ONLINE:
+        return available(name)
     if name == "Remotive":
         return os.getenv("REMOTIVE_ENABLED") == "1"
     if name == "Adzuna":
@@ -40,6 +46,8 @@ def enabled(name):
 def validate_board(name, board):
     if name not in FEEDS or not re.fullmatch(SLUG, board):
         raise ValueError("Unsupported feed configuration")
+    if name in ONLINE and board != "profile":
+        raise ValueError("Use profile for automatic online search")
     if name == "Remotive" and board != "software-dev":
         raise ValueError("Use the software-dev category for Remotive")
     if name == "Adzuna" and board not in {"in", "gb", "us", "au", "ca", "de", "fr", "nl", "sg", "za", "nz", "br", "mx", "es", "it", "at", "pl", "ch", "be"}:
@@ -160,11 +168,13 @@ def normalize(name, board, item):
             "details": details}
 
 
-def fetch_board(name, board, client):
+def fetch_board(name, board, client, search=None):
     import json
     validate_board(name, board)
     if not enabled(name):
         raise ValueError("Provider is not enabled by the administrator")
+    if name in ONLINE:
+        return fetch_online(name, client, search)
     jobs = []
     for offset in range(0, 1000, 100):
         url = FEEDS[name].format(board, offset=offset)
@@ -204,10 +214,16 @@ def sync(db, user_id, name):
     provider = db.scalar(select(Provider).where(Provider.user_id == user_id, Provider.name == name))
     if provider is None or not enabled(name):
         raise ValueError("Configure a supported job board first")
-    if name in {"Remotive", "Adzuna"} and provider.last_sync:
+    if name in {"Remotive", "Adzuna", *ONLINE} and provider.last_sync:
         last = provider.last_sync.replace(tzinfo=timezone.utc) if provider.last_sync.tzinfo is None else provider.last_sync
         if utcnow() - last < timedelta(hours=6):
             return 0
+    search = None
+    if name in ONLINE:
+        from .services import latest_profile
+        from .automation import rule_for
+        profile, rule = latest_profile(db, user_id), rule_for(db, user_id)
+        search = search_terms(profile.data if profile else {}, rule.rules if rule else {})
     try:
         jobs, failed_boards, completed = [], [], {}
         successful_boards = 0
@@ -215,10 +231,10 @@ def sync(db, user_id, name):
             try:
                 if os.getenv("MCP_URL"):
                     from .mcp_client import discover
-                    postings = discover(name, board)
+                    postings = discover(name, board, search) if search else discover(name, board)
                 else:
                     with httpx.Client(timeout=15, trust_env=False) as client:
-                        postings = fetch_board(name, board, client)
+                        postings = fetch_board(name, board, client, search) if search else fetch_board(name, board, client)
                 jobs.extend(postings)
                 completed[board] = postings
                 successful_boards += 1
@@ -234,8 +250,16 @@ def sync(db, user_id, name):
                     seen.add(row.id)
                 if name in {"Greenhouse", "Lever", "Ashby", "Remotive"}:
                     refresh_feed_presence(db, user_id, name, board, seen)
+        status_error = False
+        if name == "Jobicy":
+            try:
+                with db.begin_nested():
+                    with httpx.Client(timeout=15, trust_env=False) as client:
+                        refresh_jobicy_status(db, user_id, client)
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                status_error = True
         provider.last_sync = utcnow()
-        provider.error = ("Some boards failed: " + ", ".join(failed_boards))[:200] if failed_boards else None
+        provider.error = ("Some boards failed: " + ", ".join(failed_boards))[:200] if failed_boards else "Jobicy status check unavailable; verify original listings" if status_error else None
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         provider.error = "Sync failed. Check the board identifier and provider availability."
         raise ValueError(provider.error) from exc
@@ -258,7 +282,7 @@ def configure(name: str, config: BoardConfig, user=Depends(current_user), db=Dep
         raise HTTPException(400, "This provider supports manual import or requires administrator opt-in")
     try:
         boards = config.board.split(",")
-        if name in {"Remotive", "Adzuna"} and len(boards) != 1:
+        if name in {"Remotive", "Adzuna", *ONLINE} and len(boards) != 1:
             raise ValueError("Configure one category or country for this source")
         for board in boards:
             validate_board(name, board)

@@ -88,12 +88,16 @@ for a,b in [("OLLAMA_MODEL=qwen3:8b","OLLAMA_MODEL=qwen3:4b"),
             ("OLLAMA_CONTEXT_LENGTH=8192","OLLAMA_CONTEXT_LENGTH=4096"),
             ("OLLAMA_CONCURRENCY=2","OLLAMA_CONCURRENCY=1"),
             ("AUTO_MEMORY_INDEX=0","AUTO_MEMORY_INDEX=1"),
-            ("MCP_WORKFLOW_ENABLED=0","MCP_WORKFLOW_ENABLED=1")]:
+            ("MCP_WORKFLOW_ENABLED=0","MCP_WORKFLOW_ENABLED=1"),
+            ("AUTO_ONLINE_DISCOVERY=0","AUTO_ONLINE_DISCOVERY=1")]:
     s = s.replace(a,b)
 p.write_text(s)
 PY
 else
   info "Preserving existing .env and credentials"
+fi
+if ! grep -q "^AUTO_ONLINE_DISCOVERY=" .env; then
+  printf "\nAUTO_ONLINE_DISCOVERY=1\n" >> .env
 fi
 chmod 600 .env
 "${C[@]}" config --quiet
