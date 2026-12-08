@@ -162,9 +162,11 @@ def application_json(db, item, detail=True):
     resume = owned(db, Resume, item.user_id, item.resume_id)
     job = owned(db, Job, item.user_id, item.job_id)
     data = {"id": item.id, "status": item.status, "job_id": item.job_id, "resume_id": resume.id,
-            "job": {**job_data(job), "match": item.snapshot.get("match")}, "created_at": item.created_at,
+            "job": {**(item.snapshot.get("job") or job_data(job)), "match": item.snapshot.get("match")}, "created_at": item.created_at,
             "applied_at": item.applied_at, "notes": item.notes, "evidence": item.evidence,
-            "recruiter": item.snapshot.get("recruiter", "")}
+            "recruiter": item.snapshot.get("recruiter", ""),
+             "confirmation_source": item.snapshot.get("confirmation_source", "legacy_unverified"),
+             "screening_review_required": item.snapshot.get("screening_review_required", False)}
     if detail:
         events = db.scalars(select(ApplicationEvent).where(ApplicationEvent.application_id == item.id,
                             ApplicationEvent.user_id == item.user_id).order_by(ApplicationEvent.id)).all()

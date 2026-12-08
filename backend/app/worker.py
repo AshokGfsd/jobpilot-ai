@@ -94,8 +94,8 @@ def _matched_screening_answers(job, profile_data):
 def _submit_one(uid, rid, job_id, submission_adapter):
     """Two-phase automatic submission checking all seven gates, duplicates and daily limit."""
     with SessionLocal.begin() as db:
-        run = db.get(AutomationRun, rid, with_for_update=True)
         rule = rule_for(db, uid, lock=True)
+        run = db.get(AutomationRun, rid, with_for_update=True)
         if not run or run.status != "running" or not rule:
             return "stop", 0
         if rule.state == "paused":
@@ -164,7 +164,8 @@ def _submit_one(uid, rid, job_id, submission_adapter):
             job_id=job.id,
             resume_id=resume.id,
             status="submitting",
-            snapshot={"mode": cfg.mode, "match": match.data, "screening_answers": screening_answers},
+            snapshot={"mode": cfg.mode, "match": match.data, "screening_answers": screening_answers,
+                      "confirmation_source": "unverified", "job": job_data(job)},
         )
         db.add(application)
         db.flush()
@@ -187,17 +188,29 @@ def _submit_one(uid, rid, job_id, submission_adapter):
                 getattr(obj, attr)
             db.expunge(obj)
 
+    # Last state check before the provider call; an in-flight request cannot be recalled.
+    with SessionLocal.begin() as db:
+        rule = rule_for(db, uid, lock=True)
+        run = db.get(AutomationRun, rid, with_for_update=True)
+        record = db.get(Application, app_id, with_for_update=True)
+        current = latest_profile(db, uid)
+        if (not rule or rule.state != "running" or not run or run.status != "running"
+                or not record or record.status != "submitting" or not current or current.id != profile.id
+                or Rules(**rule.rules).mode != "automatic"):
+            if record and record.status == "submitting":
+                app_event(db, record, "manual_action_required", "Submission cancelled before provider request")
+            return "stop", 0
     outcome, evidence, reason = "submission_unverified", "", "Submission could not be verified"
     try:
         result = submission_adapter.submit(job, resume, profile, screening_answers)
         if isinstance(result, dict):
             raw_status = str(result.get("status") or "").strip().lower()
             evidence = str(result.get("evidence") or result.get("receipt") or result.get("confirmation") or "").strip()
-            verified = result.get("verified", True)
+            verified = result.get("verified", False)
             if raw_status == "failed":
                 outcome = "failed"
                 reason = str(result.get("reason") or "Submission rejected by provider")[:400]
-            elif raw_status in ("applied", "") and verified is True and evidence:
+            elif raw_status == "applied" and verified is True and evidence:
                 outcome = "applied"
                 reason = "Automatic submission confirmed"
             else:
@@ -214,14 +227,15 @@ def _submit_one(uid, rid, job_id, submission_adapter):
             outcome = "failed"
             reason = "Provider rejected the submission request"
     except Exception:
-        outcome = "failed"
-        reason = "Automatic submission failed"
+        outcome = "submission_unverified"
+        reason = "Unexpected submission failure; verify provider outcome before retrying"
 
     with SessionLocal.begin() as db:
         application = db.get(Application, app_id, with_for_update=True)
         if application:
             if outcome == "applied":
                 application.evidence = evidence
+                application.snapshot = {**application.snapshot, "confirmation_source": "provider_verified"}
                 application.applied_at = utcnow()
                 app_event(db, application, "applied", reason)
                 notify(db, uid, "applied", f"Application submitted for {job_title} at {job_company}")
@@ -239,20 +253,63 @@ def _submit_one(uid, rid, job_id, submission_adapter):
     return "continue", (1 if outcome == "applied" else 0)
 
 
+def prepare_packet(db, uid, job, cfg):
+    """Prepare a reviewable application without approving or submitting on behalf of the user."""
+    lock_user(db, uid)
+    if db.scalar(select(Application.id).where(Application.user_id == uid, Application.job_id == job.id)):
+        return 0
+    if cfg.daily_limit == 0:
+        return 0
+    start = utcnow().astimezone(ZoneInfo(cfg.timezone)).replace(
+        hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    packets_today = db.scalar(select(func.count()).select_from(Application).where(
+        Application.user_id == uid, Application.created_at >= start)) or 0
+    if packets_today >= cfg.daily_limit:
+        return 0
+    profile = latest_profile(db, uid)
+    if not profile or (job.details or {}).get("is_closed") is True:
+        return 0
+    match = db.scalar(select(JobMatch).where(JobMatch.job_id == job.id, JobMatch.profile_version_id == profile.id))
+    if match is None:
+        match = store_match(db, uid, job)
+    if (match.score < cfg.minimum_score or match.data.get("evidence_coverage", 0) < 60
+            or (match.data.get("eligibility") or {}).get("status") == "fail"):
+        return 0
+    resume = db.scalar(select(Resume).where(Resume.user_id == uid, Resume.job_id == job.id,
+        Resume.profile_version_id == profile.id).order_by(Resume.approved.desc(), Resume.id.desc()).limit(1))
+    if not resume:
+        resume = store_resume(db, uid, job, cfg.resume_template)
+    if not validate_resume(profile.data, resume.data["text"])["valid"]:
+        return 0
+    answers = _matched_screening_answers(job, profile.data)
+    record = Application(user_id=uid, job_id=job.id, resume_id=resume.id, status="pending_approval",
+        snapshot={"mode": cfg.mode, "match": match.data, "screening_answers": answers or [],
+                  "screening_review_required": answers is None, "scheduled_packet": True,
+                  "confirmation_source": "unverified", "job": job_data(job)})
+    db.add(record)
+    db.flush()
+    for stage, description in (("discovered", "Job imported"), ("matched", "Match attached"),
+        ("shortlisted", "Job selected by automation"), ("resume_generated", "Resume draft attached"),
+        ("pending_approval", "Review the resume and screening answers before applying")):
+        app_event(db, record, stage, description)
+    notify(db, uid, "pending_approval", f"Review application for {job.title} at {job.company}")
+    return 1
+
+
 def process_one(db, uid, action, key, cfg):
     if action == "discovery":
         return sync(db, uid, key)
     if action == "interviews":
         from .intelligence import prepare_interview
         application = owned(db, Application, uid, key)
-        profile = latest_profile(db, uid)
-        if not profile or application.interview or application.applied_at is None:
+        if application.interview or application.applied_at is None:
             return 0
         resume = owned(db, Resume, uid, application.resume_id)
+        profile = owned(db, ProfileVersion, uid, resume.profile_version_id)
         settings = settings_for(db, uid)
         result = prepare_interview(
             profile.data,
-            job_data(owned(db, Job, uid, application.job_id)),
+            application.snapshot.get("job") or job_data(owned(db, Job, uid, application.job_id)),
             resume.data,
             language=settings.get("language", "en"),
             settings=settings,
@@ -266,6 +323,8 @@ def process_one(db, uid, action, key, cfg):
     if action == "matching":
         store_match(db, uid, job)
         return 1
+    if action == "applications":
+        return prepare_packet(db, uid, job, cfg)
     profile = latest_profile(db, uid)
     if not profile:
         return 0
@@ -310,7 +369,7 @@ def advance(uid, submission_adapter=None):
                 if flow == "stop":
                     return
         else:
-            for key in keys if action != "applications" else ():
+            for key in keys:
                 current_key = key
                 with SessionLocal.begin() as db:
                     run = db.get(AutomationRun, rid, with_for_update=True)
@@ -324,7 +383,7 @@ def advance(uid, submission_adapter=None):
                     run.updated_at = utcnow()
         with SessionLocal.begin() as db:
             manual_applications = action == "applications" and submission_adapter is None
-            message = ("Manual action required. No provider is authorized to submit applications."
+            message = (f"Prepared {count} review packet(s). Manual action required; no authorized submission adapter."
                        if manual_applications else f"Processed {count} records.")
             result = db.execute(update(AutomationRun).where(AutomationRun.id == rid,
                 AutomationRun.status == "running").values(status="completed", result=message, updated_at=utcnow()))

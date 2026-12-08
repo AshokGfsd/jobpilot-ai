@@ -455,6 +455,7 @@ def _seed_automatic_workspace(sessions, now, *, job_overrides=None, profile_over
             score=match_score,
             data={
                 "score": match_score,
+                "evidence_coverage": 100,
                 "eligibility": {"status": "pass" if match_eligible else "fail",
                                 "automatic_submission_eligible": match_eligible},
             },
@@ -530,13 +531,15 @@ def test_applications_disabled_by_default_without_adapter(env, monkeypatch):
     monkeypatch.setattr(worker, "utcnow", lambda: now)
     uid, _, _, _ = _seed_automatic_workspace(sessions, now)
 
-    # Default advance(uid) has submission_adapter=None -> stays strictly disabled!
+    # Default advance creates a review packet but never submits.
     worker.advance(uid)
     with sessions() as db:
-        assert db.scalar(select(Application).where(Application.user_id == uid)) is None
+        packet = db.scalar(select(Application).where(Application.user_id == uid))
+        assert packet.status == "pending_approval"
+        assert packet.applied_at is None
         run = db.scalar(select(AutomationRun).where(AutomationRun.user_id == uid, AutomationRun.action == "applications"))
         assert run.status == "completed"
-        assert run.result == "Manual action required. No provider is authorized to submit applications."
+        assert run.result == "Prepared 1 review packet(s). Manual action required; no authorized submission adapter."
         note = db.scalar(select(Notification).where(Notification.user_id == uid, Notification.kind == "manual_action_required"))
         assert note is not None
 
@@ -549,7 +552,7 @@ def test_submission_adapter_two_phase_commit_and_applied(env, monkeypatch):
     uid, job_id, profile_id, resume_id = _seed_automatic_workspace(sessions, now)
 
     adapter = MockTransportAdapter(
-        lambda _req: httpx.Response(200, json={"status": "applied", "evidence": "MOCK-RECEIPT-881"}),
+        lambda _req: httpx.Response(200, json={"status": "applied", "verified": True, "evidence": "MOCK-RECEIPT-881"}),
         sessions=sessions,
     )
     worker.advance(uid, submission_adapter=adapter)
@@ -640,7 +643,7 @@ def test_submission_adapter_seven_gates_block_submission(env, monkeypatch, case)
             db.scalar(select(AutomationRule).where(AutomationRule.user_id == uid)).state = "stopped"
 
     adapter = MockTransportAdapter(
-        lambda _req: httpx.Response(200, json={"status": "applied", "evidence": "SHOULD-NOT-FIRE"}),
+        lambda _req: httpx.Response(200, json={"status": "applied", "verified": True, "evidence": "SHOULD-NOT-FIRE"}),
         supported=supported,
     )
     worker.advance(uid, submission_adapter=adapter)
@@ -747,7 +750,7 @@ def test_submission_adapter_duplicate_guard_and_timezone_daily_limit(env, monkey
         ))
 
     adapter = MockTransportAdapter(
-        lambda _req: httpx.Response(200, json={"status": "applied", "evidence": "TODAY-REC-1"})
+        lambda _req: httpx.Response(200, json={"status": "applied", "verified": True, "evidence": "TODAY-REC-1"})
     )
     worker.advance(uid, submission_adapter=adapter)
     # Daily limit == 1 allows exactly one submission today (job1) and blocks job2.
@@ -772,6 +775,7 @@ def test_submission_adapter_duplicate_guard_and_timezone_daily_limit(env, monkey
         ("http_504", "submission_unverified"),
         ("empty_evidence", "submission_unverified"),
         ("unverified_flag", "submission_unverified"),
+        ("missing_verification", "submission_unverified"),
         ("http_422", "failed"),
         ("status_failed", "failed"),
     ],
@@ -791,7 +795,9 @@ def test_submission_adapter_uncertain_and_failed_outcomes_never_retried(env, mon
         if mode == "http_504":
             return httpx.Response(504, text="Gateway Timeout")
         if mode == "empty_evidence":
-            return httpx.Response(200, json={"status": "applied", "evidence": "   "})
+            return httpx.Response(200, json={"status": "applied", "verified": True, "evidence": "   "})
+        if mode == "missing_verification":
+            return httpx.Response(200, json={"status": "applied", "evidence": "UNVERIFIED"})
         if mode == "unverified_flag":
             return httpx.Response(200, json={"status": "applied", "verified": False, "evidence": "PENDING-1"})
         if mode == "http_422":
@@ -810,7 +816,7 @@ def test_submission_adapter_uncertain_and_failed_outcomes_never_retried(env, mon
 
     # Re-running advance with a healthy adapter must NEVER auto-retry uncertain or failed outcomes.
     healthy = MockTransportAdapter(
-        lambda _req: httpx.Response(200, json={"status": "applied", "evidence": "RETRY-SHOULD-NOT-RUN"})
+        lambda _req: httpx.Response(200, json={"status": "applied", "verified": True, "evidence": "RETRY-SHOULD-NOT-RUN"})
     )
     with sessions.begin() as db:
         db.add(AutomationRun(user_id=uid, action="applications", status="queued"))

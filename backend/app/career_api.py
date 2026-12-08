@@ -146,7 +146,8 @@ def get_resume(resume_id: int, user: User = user_dep, db: Session = db_dep):
 def edit_resume(resume_id: int, body: ResumeUpdate, user: User = user_dep, db: Session = db_dep):
     lock_user(db, user.id)
     row = owned(db, Resume, user.id, resume_id, lock=True)
-    if db.scalar(select(Application.id).where(Application.resume_id == row.id)):
+    attached = db.scalar(select(Application).where(Application.resume_id == row.id))
+    if attached and not (attached.status == "pending_approval" and attached.snapshot.get("scheduled_packet")):
         raise HTTPException(409, "This resume is attached to an application. Generate a new version to edit")
     profile = owned(db, ProfileVersion, user.id, row.profile_version_id)
     text = body.text if body.text is not None else row.data["text"]

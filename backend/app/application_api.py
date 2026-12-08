@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from . import intelligence
 from .auth import current_user
 from .db import get_db
-from .models import Application, InterviewAnswer, Job, JobMatch, Resume, User, utcnow
+from .models import Application, InterviewAnswer, Job, JobMatch, ProfileVersion, Resume, User, utcnow
 from .schemas import ApplicationUpdate, InterviewInput, PracticeInput, Prepare
 from .services import (app_event, application_json, audit, job_data, lock_user, notify,
                        owned, require_profile, settings_for, store_match)
@@ -25,9 +25,10 @@ def prepare(job_id: int, body: Prepare, user: User = user_dep, db: Session = db_
     job = owned(db, Job, user.id, job_id)
     existing = db.scalar(select(Application).where(Application.job_id == job.id, Application.user_id == user.id))
     if existing:
-        if existing.resume_id != body.resume_id:
+        if existing.resume_id == body.resume_id:
+            return application_json(db, existing)
+        if existing.status != "pending_approval" or not existing.snapshot.get("scheduled_packet"):
             raise HTTPException(409, "An application already exists for this job")
-        return application_json(db, existing)
     resume = owned(db, Resume, user.id, body.resume_id)
     profile = require_profile(db, user.id)
     if resume.job_id != job.id or not resume.approved:
@@ -43,8 +44,16 @@ def prepare(job_id: int, body: Prepare, user: User = user_dep, db: Session = db_
     approved_answers = [a for a in answers if isinstance(a, dict) and a.get("approved") is True] if isinstance(answers, list) else []
     mode = settings_for(db, user.id)["application_mode"]
     status = "manual_action_required" if mode == "manual" else "pending_approval"
+    if existing:
+        existing.resume_id = resume.id
+        existing.snapshot = {**existing.snapshot, "match": match.data, "screening_answers": approved_answers,
+                             "job": job_data(job)}
+        app_event(db, existing, "pending_approval", "Owner replaced the pending scheduled resume")
+        db.commit()
+        return application_json(db, existing)
     item = Application(user_id=user.id, job_id=job.id, resume_id=resume.id, status=status,
-                       snapshot={"mode": mode, "match": match.data, "screening_answers": approved_answers})
+                       snapshot={"mode": mode, "match": match.data, "screening_answers": approved_answers,
+                                 "job": job_data(job), "confirmation_source": "unverified"})
     db.add(item)
     db.flush()
     for stage, description in (("discovered", "Job imported"), ("matched", "Match attached"),
@@ -70,12 +79,21 @@ def get_application(application_id: int, user: User = user_dep, db: Session = db
 
 @router.post("/applications/{application_id}/approve")
 def approve(application_id: int, user: User = user_dep, db: Session = db_dep):
+    lock_user(db, user.id)
     item = owned(db, Application, user.id, application_id, lock=True)
     if item.status == "manual_action_required":
         return application_json(db, item)
     if item.status != "pending_approval":
         raise HTTPException(409, "Only pending applications can be approved")
-    app_event(db, item, "approved", "Owner approved the prepared application")
+    resume = owned(db, Resume, user.id, item.resume_id, lock=True)
+    profile = require_profile(db, user.id)
+    if item.snapshot.get("scheduled_packet") and resume.profile_version_id != profile.id:
+        raise HTTPException(409, "Profile has changed; replace this packet with a resume from the latest profile")
+    original = owned(db, ProfileVersion, user.id, resume.profile_version_id)
+    if not intelligence.validate_resume(original.data, resume.data["text"])["valid"]:
+        raise HTTPException(422, "Resume validation failed")
+    resume.approved = True
+    app_event(db, item, "approved", "Owner approved the prepared application and attached resume")
     app_event(db, item, "manual_action_required", "Submit at the employer site and record its confirmation here")
     notify(db, user.id, "manual_action_required", "Application approved and ready for manual submission")
     db.commit()
@@ -106,6 +124,8 @@ def manual_transition(item, status, evidence):
 def update_application(application_id: int, body: ApplicationUpdate, user: User = user_dep, db: Session = db_dep):
     item = owned(db, Application, user.id, application_id, lock=True)
     if body.evidence is not None:
+        if item.snapshot.get("confirmation_source") == "provider_verified" and body.evidence != item.evidence:
+            raise HTTPException(409, "Provider-verified confirmation is immutable")
         if item.applied_at and not body.evidence.strip():
             raise HTTPException(422, "Retain submission confirmation")
         item.evidence = body.evidence
@@ -115,6 +135,8 @@ def update_application(application_id: int, body: ApplicationUpdate, user: User 
         item.snapshot = {**item.snapshot, "recruiter": body.recruiter}
     if body.status and body.status != item.status:
         manual_transition(item, body.status, item.evidence)
+        if body.status == "applied":
+            item.snapshot = {**item.snapshot, "confirmation_source": "user_reported"}
         message = ("Owner recorded employer confirmation" if body.status == "applied"
                    else "Owner updated tracking status")
         app_event(db, item, body.status, message)
@@ -136,8 +158,8 @@ def generate_interview(application_id: int, body: InterviewInput, user: User = u
     item = owned(db, Application, user.id, application_id, lock=True)
     resume = owned(db, Resume, user.id, item.resume_id)
     job = owned(db, Job, user.id, item.job_id)
-    current = require_profile(db, user.id)
-    result = intelligence.prepare_interview(current.data, job_data(job), resume.data, body.language,
+    current = owned(db, ProfileVersion, user.id, resume.profile_version_id)
+    result = intelligence.prepare_interview(current.data, item.snapshot.get("job") or job_data(job), resume.data, body.language,
                                             settings_for(db, user.id))
     item.interview = {**result, "profile_version": current.version, "resume_id": resume.id}
     audit(db, user.id, "interview.generated", item.id)

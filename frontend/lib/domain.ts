@@ -36,6 +36,8 @@ export interface Application {
   events: Values[];
   notes: string;
   evidence?: string | null;
+  confirmation_source?: string;
+  screening_review_required?: boolean;
   recruiter?: string | null;
   applied_at?: string | null;
   cover_letter?: string;
