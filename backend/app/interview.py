@@ -70,7 +70,9 @@ def prepare_interview(profile, job, resume, language="en", settings=None):
                       and r.get("section") in {"Projects", "Experience"} and r.get("text") in submitted.splitlines()
                       ] if isinstance(resume, dict) else []
     rows = [{"ref": "submitted/" + str(i), "section": r["section"], "text": r["text"]} for i, r in enumerate(submitted_rows[:6])]
-    rows += sorted(evidence, key=lambda r: len(words(r["text"]) & tokens), reverse=True)[:8]
+    semantic_refs = (settings or {}).get("semantic_evidence_refs", [])
+    priority = {ref: len(semantic_refs) - pos for pos, ref in enumerate(semantic_refs)}
+    rows += sorted(evidence, key=lambda r: (priority.get(r["ref"], 0), len(words(r["text"]) & tokens)), reverse=True)[:8]
     rows = [{**r, "text": r["text"][:700]} for r in rows]
     references = {r["ref"]: r["text"] for r in rows}
     count = (settings or {}).get("question_count")

@@ -8,6 +8,7 @@ from .auth import current_user
 from .db import Base, get_db
 from .model_client import IntelligenceUnavailable, cosine, embed_texts
 from .models import ProfileEmbedding, ProfileVersion
+from .evidence import profile_evidence
 from .services import latest_profile, settings_for
 
 router = APIRouter()
@@ -26,14 +27,49 @@ class MemoryIndex(Base):
     model: Mapped[str] = mapped_column(String(128))
 
 
+def evidence_chunks(data):
+    for row in profile_evidence(data):
+        if row["section"] != "Contact":
+            yield row["ref"], (row["ref"].split("/")[0] + ": " + row["text"])[:3500]
+
+
 def chunks(data):
-    for key in ("summary", "experience", "projects", "skills", "certifications", "education"):
-        value = data.get(key)
-        for item in value if isinstance(value, list) else [value]:
-            if isinstance(item, dict):
-                item = " · ".join(str(v) for v in item.values() if isinstance(v, (str, int, float)))
-            if isinstance(item, str) and item.strip():
-                yield f"{key}: {item.strip()}"[:3500]
+    return (text for _, text in evidence_chunks(data))
+
+
+def rank_for_job(db, profile, job, settings, historical_job=None):
+    """Return only IDs from the exact approved profile version; cache current job vectors."""
+    if not settings.get("use_models", True):
+        return []
+    index = db.get(MemoryIndex, profile.id)
+    if not index or index.model != model_name(settings):
+        return []
+    source = historical_job if historical_job is not None else {"title": job.title, "description": job.description}
+    query = (str(source.get("title", "")) + " " + str(source.get("description", "")))[:4000]
+    try:
+        cached = db.get(JobEmbedding, job.id) if historical_job is None else None
+        if cached is not None and cached.model == index.model:
+            vector = cached.embedding
+        else:
+            vector = embed([query], settings)[0]
+            if historical_job is None:
+                db.merge(JobEmbedding(job_id=job.id, model=index.model, embedding=vector))
+        allowed = {}
+        for ref, chunk in evidence_chunks(profile.data):
+            allowed.setdefault(chunk, []).append(ref)
+        query_rows = select(ProfileEmbedding).where(ProfileEmbedding.user_id == profile.user_id,
+                                                      ProfileEmbedding.version_id == profile.id)
+        if db.bind.dialect.name == "postgresql":
+            distance = ProfileEmbedding.embedding.cosine_distance(vector)
+            rows = db.execute(query_rows.add_columns(distance).order_by(distance).limit(30)).all()
+            ranked = [(row.text, 1 - score) for row, score in rows if score is not None]
+        else:
+            ranked = sorted(((row.text, cosine(row.embedding, vector)) for row in db.scalars(query_rows)),
+                            key=lambda item: -item[1])[:30]
+        return list(dict.fromkeys(ref for chunk, score in ranked if score > 0
+                                  for ref in allowed.get(chunk, [])))[:20]
+    except (HTTPException, IntelligenceUnavailable, ValueError, TypeError):
+        return []
 
 
 def embed(texts, settings):

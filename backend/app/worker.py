@@ -324,9 +324,13 @@ def process_one(db, uid, action, key, cfg):
         resume = owned(db, Resume, uid, application.resume_id)
         profile = owned(db, ProfileVersion, uid, resume.profile_version_id)
         settings = settings_for(db, uid)
+        job = owned(db, Job, uid, application.job_id)
+        selected_job = application.snapshot.get("job") or job_data(job)
+        from .memory import rank_for_job
+        settings["semantic_evidence_refs"] = rank_for_job(db, profile, job, settings, historical_job=selected_job)
         result = prepare_interview(
             profile.data,
-            application.snapshot.get("job") or job_data(owned(db, Job, uid, application.job_id)),
+            selected_job,
             resume.data,
             language=settings.get("language", "en"),
             settings=settings,

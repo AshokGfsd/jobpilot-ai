@@ -122,7 +122,13 @@ def match_job(profile, job, settings=None):
     projects = [r["text"] for r in rows if r["section"] == "Projects"]
     if projects and needed:
         components["projects"] = sum(any(mentions(p, s) for p in projects) for s in needed) / len(needed)
-    semantic_text = " ".join([*preferred, *experience[:2], *projects[:2]])
+    semantic_refs = settings.get("semantic_evidence_refs", [])
+    priority = {ref: len(semantic_refs) - pos for pos, ref in enumerate(semantic_refs)}
+    relevant = sorted((r for r in rows if r["section"] in {"Experience", "Projects"}),
+                      key=lambda r: priority.get(r["ref"], 0), reverse=True)
+    semantic_text = " ".join([*preferred, *([r["text"] for r in relevant[:4]] if priority else [*experience[:2], *projects[:2]])])
+    if priority:
+        signals.append("Version-scoped semantic evidence retrieval")
     if use_models and description and semantic_text:
         try:
             a, b = embed_texts([target + " " + description, semantic_text], settings)

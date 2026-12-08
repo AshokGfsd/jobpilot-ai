@@ -94,9 +94,12 @@ def generate_resume(profile, job, template="software-engineer", pages=2, setting
                          if mentions(clean(job.get("description")), term)}.values())
     query = words(clean(job.get("description")) + " " + clean(job.get("title")) + " " + " ".join(keywords))
     focus = words(TEMPLATE_KEYWORDS.get(template, ""))
+    semantic_refs = (settings or {}).get("semantic_evidence_refs", [])
+    semantic_priority = {ref: len(semantic_refs) - pos for pos, ref in enumerate(semantic_refs)}
     priority, ai_status = {}, "deterministic"
     if settings and settings.get("use_models") is True:
-        candidates = [row for row in rows if row["section"] != "Contact"][:100]
+        candidates = sorted((row for row in rows if row["section"] != "Contact"),
+                            key=lambda row: semantic_priority.get(row["ref"], 0), reverse=True)[:100]
         try:
             result, _ = structured(EvidenceOrder, "Rank approved evidence reference IDs for the job. Return IDs only; never write or change candidate facts.",
                                     {"job": clean(job.get("description"))[:3500], "title": clean(job.get("title"))[:200],
@@ -110,7 +113,7 @@ def generate_resume(profile, job, template="software-engineer", pages=2, setting
             ai_status = "deterministic_fallback"
     def rank(row):
         tokens = words(row["text"])
-        return (len(query & tokens), priority.get(row["ref"], 0), len(focus & tokens))
+        return (len(query & tokens), priority.get(row["ref"], 0), semantic_priority.get(row["ref"], 0), len(focus & tokens))
     order = TEMPLATES[template]
     if template == "custom":
         custom = profile.get("resume_section_order", [])
@@ -148,7 +151,7 @@ def generate_resume(profile, job, template="software-engineer", pages=2, setting
             "changes": "\n".join(unified_diff(_text(base).splitlines(), text.splitlines(), fromfile="Base",
                                                 tofile="Tailored", lineterm="")),
             "keyword_coverage": coverage, "coverage_label": "Internal keyword coverage estimate",
-            "generation_method": ai_status}
+            "generation_method": ai_status, "semantic_evidence_used": bool(semantic_priority)}
 
 
 def export_resume(resume, format):

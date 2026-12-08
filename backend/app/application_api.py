@@ -172,6 +172,8 @@ def generate_interview(application_id: int, body: InterviewInput, user: User = u
     if body.question_count is not None:
         settings["question_count"] = body.question_count
     selected_job = item.snapshot.get("job") or job_data(job)
+    from .memory import rank_for_job
+    settings["semantic_evidence_refs"] = rank_for_job(db, current, job, settings, historical_job=selected_job)
     if mcp_client.workflow_enabled():
         try:
             result = mcp_client.workflow("generate_career_interview", {

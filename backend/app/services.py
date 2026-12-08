@@ -118,6 +118,8 @@ def import_job(db, user_id, job, source="manual"):
                     setattr(existing, key, values[key])
                 # Company identity is part of the historical job; never silently change it.
                 db.execute(delete(JobMatch).where(JobMatch.job_id == existing.id))
+                from .memory import JobEmbedding
+                db.execute(delete(JobEmbedding).where(JobEmbedding.job_id == existing.id))
                 audit(db, user_id, "job.refreshed", existing.id)
             else:
                 incoming["job_revision"] = old_details.get("job_revision", 0)
@@ -161,6 +163,8 @@ def store_match(db, user_id, job):
     lock_user(db, user_id)
     profile = require_profile(db, user_id)
     settings = settings_for(db, user_id)
+    from .memory import rank_for_job
+    settings["semantic_evidence_refs"] = rank_for_job(db, profile, job, settings)
     from . import mcp_client
     if mcp_client.workflow_enabled():
         try:
@@ -200,8 +204,11 @@ def store_match(db, user_id, job):
 def store_resume(db, user_id, job, template="software-engineer", pages=2):
     from .intelligence import generate_resume
 
+    lock_user(db, user_id)
     profile = require_profile(db, user_id)
     settings = settings_for(db, user_id)
+    from .memory import rank_for_job
+    settings["semantic_evidence_refs"] = rank_for_job(db, profile, job, settings)
     from . import mcp_client
     from .resume import validate_resume
     if mcp_client.workflow_enabled():

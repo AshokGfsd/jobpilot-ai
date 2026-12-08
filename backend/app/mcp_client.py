@@ -62,4 +62,4 @@ def job_snapshot(job):
 
 def model_settings(settings):
     return {k: v for k, v in settings.items() if k in {
-        "ollama_model", "ollama_embedding_model", "scoring_weights", "use_models", "question_count"}}
+        "ollama_model", "ollama_embedding_model", "scoring_weights", "use_models", "question_count", "semantic_evidence_refs"}}
