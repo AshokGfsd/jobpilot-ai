@@ -106,6 +106,12 @@ def import_job(db, user_id, job, source="manual"):
             stable_fields = ("title", "description", "location", "skills")
             incoming = values["details"]
             old_details = existing.details or {}
+            # A compact search result must not erase an earlier verified full description.
+            if old_details.get("description_is_excerpt") is False and incoming.get("description_is_excerpt") is True:
+                values["description"] = existing.description
+                incoming["description_is_excerpt"] = False
+                if old_details.get("description_origin"):
+                    incoming["description_origin"] = old_details["description_origin"]
             # A company identity change requires manual review rather than silently reassigning a historical job.
             if existing.company != values["company"]:
                 existing.details = {**old_details, "feed_status": "not_seen", "identity_conflict": True}

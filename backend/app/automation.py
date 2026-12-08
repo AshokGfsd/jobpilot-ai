@@ -140,6 +140,29 @@ def start_online_discovery(user=Depends(current_user), db=Depends(get_db)):
     return {"id":run.id,"status":run.status,"providers":names}
 
 
+@router.post("/automation/start-preparation")
+def start_preparation(user=Depends(current_user), db=Depends(get_db)):
+    from .services import require_profile
+    require_profile(db,user.id)
+    rule = ensure_rule(db,user.id)
+    if rule.state in ("paused","emergency-stop"):
+        raise HTTPException(409,"Resume automation explicitly before starting preparation")
+    if db.scalar(select(AutomationRun.id).where(AutomationRun.user_id==user.id,AutomationRun.status.in_(["queued","running"])).limit(1)):
+        raise HTTPException(409,"Finish or stop the current workflow before changing the schedule")
+    names = configure_online(db,user.id,rule)
+    cfg = Rules(**rule.rules)
+    if not cfg.providers:
+        raise HTTPException(409,"Connect at least one supported discovery source")
+    cfg.actions = ["discovery","matching","resumes"]
+    cfg.mode = "approval"
+    rule.rules = cfg.model_dump()
+    rule.state = "running"
+    rule.next_run = utcnow()+timedelta(hours=cfg.interval_hours)
+    runs = [queue(db,user.id,action).id for action in cfg.actions]
+    db.commit()
+    return {"run_ids":runs,"providers":cfg.providers,"mode":"approval","scheduled_actions":cfg.actions}
+
+
 @router.get("/automation")
 def status(user=Depends(current_user), db=Depends(get_db)):
     row = rule_for(db, user.id)

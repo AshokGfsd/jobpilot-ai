@@ -373,6 +373,8 @@ def process_one(db, uid, action, key, cfg):
         return 0
     existing = db.scalar(select(Resume).where(Resume.job_id == job.id,
         Resume.profile_version_id == profile.id, Resume.template == cfg.resume_template).order_by(Resume.id.desc()).limit(1))
+    if action == "resumes" and (job.details.get("description_is_excerpt") is True or job.details.get("alert_review_required") is True or job.details.get("is_closed") is True):
+        return 0
     if action == "resumes" and (not existing or existing.data.get("job_revision", 0) != job.details.get("job_revision", 0)):
         store_resume(db, uid, job, cfg.resume_template)
         return 1

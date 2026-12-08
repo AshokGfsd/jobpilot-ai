@@ -94,7 +94,7 @@ def candidate_args(name, tool, search):
                 filters["city"] = location
         elif location.casefold() == "remote":
             filters["work_arrangement"] = "remote"
-        return {"filters":filters,"limit":10}
+        return {"filters":filters,"limit":10,"descriptions":"full"}
     if name == "TheirStack":
         values = {"job_title_or":roles,"limit":10,"posted_at_max_age_days":14}
         if india:
@@ -277,10 +277,11 @@ async def _run(name,search,probe=False,authorized=None):
                 return {"source":name,"tool":selected.name,"schema_valid":True,"arguments":list(args)}
             result = await session.call_tool(selected.name,args)
             rows = rows_from(result_payload(result))
-            jobs = [job for row in rows if (job := normalize_row(name,row))]
-            if rows and not jobs:
+            pairs = [(row,job) for row in rows if (job := normalize_row(name,row))]
+            if rows and not pairs:
                 raise ValueError("Search response needs source-specific normalization")
-            return jobs
+            from .job_details import enrich
+            return await enrich(name,session,tools,pairs,args,result_payload,rejected)
 
 
 def search_mcp(name,search=None,probe=False,authorized=None):
@@ -288,7 +289,7 @@ def search_mcp(name,search=None,probe=False,authorized=None):
     search = search or {}
     terms = search_terms(rules={"preferred_roles":search.get("roles"),"preferred_locations":search.get("locations")})
     try:
-        return asyncio.run(asyncio.wait_for(_run(name,terms,probe,authorized),timeout=40))
+        return asyncio.run(asyncio.wait_for(_run(name,terms,probe,authorized),timeout=65))
     except ValueError:
         raise
     except Exception as exc:
