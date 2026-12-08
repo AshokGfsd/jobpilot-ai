@@ -84,3 +84,28 @@ def test_browser_callback_and_single_use(env,monkeypatch):
     assert client.post("/api/providers/Headcount%20Labs/disconnect").status_code==200
     with sessions() as db:
         assert db.scalar(select(OAuthConnection)) is None
+
+
+def test_himalayas_prefers_cimd_over_loopback_registration(monkeypatch):
+    monkeypatch.setenv("JOBPILOT_PUBLIC_ORIGIN","https://workspace.example.org")
+    root="https://mcp.himalayas.app"
+    def handle(req):
+        assert req.method=="GET", "Remote web clients must not attempt loopback DCR"
+        if req.url.path=="/.well-known/oauth-protected-resource/mcp":
+            return httpx.Response(200,json={"resource":root+"/mcp","authorization_servers":[root]})
+        if req.url.path=="/.well-known/oauth-authorization-server":
+            return httpx.Response(200,json={"issuer":root,"authorization_endpoint":root+"/authorize",
+                "token_endpoint":root+"/token","registration_endpoint":root+"/register",
+                "code_challenge_methods_supported":["S256"],"client_id_metadata_document_supported":True})
+        return httpx.Response(404)
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        url,state,data=oauth.begin_authorization("Himalayas",client)
+    assert parse_qs(urlsplit(url).query)["client_id"]==["https://workspace.example.org/api/oauth/client/Himalayas"]
+    assert data["redirect_uri"]=="https://workspace.example.org/api/oauth/callback/Himalayas"
+
+
+def test_oauth_error_reports_http_status_without_remote_body():
+    with httpx.Client(transport=httpx.MockTransport(lambda request:httpx.Response(400,json={"error":"private data"}))) as client:
+        with pytest.raises(ValueError,match="HTTP 400") as error:
+            oauth.read_json(client,"POST","https://mcp.himalayas.app/register",json={})
+    assert "private data" not in str(error.value)

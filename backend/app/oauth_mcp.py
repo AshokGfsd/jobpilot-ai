@@ -95,10 +95,10 @@ def vendor_url(name, value):
 
 def read_json(client, method, url, **kwargs):
     with client.stream(method,url,follow_redirects=False,**kwargs) as response:
-        if response.status_code == 404 and method == "GET":
+        if response.status_code in (404,405,410) and method == "GET":
             return None
         if not 200 <= response.status_code < 300:
-            raise ValueError("Provider OAuth request rejected; check authorization or retry")
+            raise ValueError(f"Provider OAuth {method} rejected (HTTP {response.status_code})")
         raw = bytearray()
         for chunk in response.iter_bytes(chunk_size=16384):
             raw.extend(chunk)
@@ -174,13 +174,17 @@ def begin_authorization(name, client):
     metadata = client_metadata(name)
     if config["scope"]:
         metadata["scope"] = config["scope"]
-    if config["registration_endpoint"]:
+    # Prefer HTTPS client metadata for browser-hosted clients. Himalayas only
+    # documents DCR with loopback redirect URIs, not remote workspace callbacks.
+    if config["cimd"]:
+        client_id = public_origin()+"/api/oauth/client/"+name.replace(" ","%20")
+    elif name == "Himalayas":
+        raise ValueError("Himalayas did not advertise HTTPS client metadata support; public job search remains available")
+    elif config["registration_endpoint"]:
         registered = read_json(client,"POST",config["registration_endpoint"],json=metadata)
         client_id = registered.get("client_id")
         if registered.get("token_endpoint_auth_method","none") != "none" or registered.get("client_secret"):
             raise ValueError("Provider registration requires unsupported confidential-client credentials")
-    elif config["cimd"]:
-        client_id = public_origin()+"/api/oauth/client/"+name.replace(" ","%20")
     else:
         raise ValueError("Provider does not advertise automatic client registration or client metadata documents")
     if not isinstance(client_id,str) or not client_id or len(client_id)>2048:
@@ -257,8 +261,11 @@ def start(name:str,response:Response,user=Depends(current_user),db=Depends(get_d
     try:
         with httpx.Client(timeout=10,trust_env=False) as client:
             url,state,data = begin_authorization(name,client)
-    except (httpx.HTTPError,ValueError):
-        raise HTTPException(502,"Provider OAuth discovery or registration failed; verify supported client access") from None
+    except httpx.HTTPError:
+        raise HTTPException(502,"Provider OAuth network or TLS request failed. Try again or use public discovery where available.") from None
+    except ValueError as exc:
+        # These errors are generated locally, not provider response bodies, URLs or secrets.
+        raise HTTPException(502,"OAuth setup: "+str(exc)[:220]) from None
     browser = secrets.token_urlsafe(32)
     row = oauth_row(db,user.id,name,True)
     if row is None:
