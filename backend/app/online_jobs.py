@@ -144,7 +144,11 @@ def refresh_jobicy_status(db, uid, client):
     rows = list(db.scalars(select(Job).where(Job.user_id == uid, Job.source == "Jobicy").order_by(Job.id.desc())))
     by_id = {str(j.details.get("external_job_id")):j for j in rows if str(j.details.get("external_job_id")).isdigit()}
     ids = list(by_id)
-    for start in range(0,len(ids),100):
+    # Limit network work per run. Old jobs with unknown status remain visible only as unverified.
+    for row in list(by_id.values())[500:]:
+        if not row.details.get("is_closed"):
+            row.details = {**row.details,"feed_status":"not_seen"}
+    for start in range(0,min(len(ids),500),100):
         payload = read_json(client,"GET","https://jobicy.com/api/jobs/status",params={"ids":",".join(ids[start:start+100])})
         statuses = payload.get("jobs")
         if not isinstance(statuses,list):

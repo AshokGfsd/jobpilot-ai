@@ -6,6 +6,9 @@ import re
 import ssl
 from email import policy
 from email.parser import BytesParser
+from html.parser import HTMLParser
+from urllib.parse import urlsplit, parse_qs, urlencode
+from .online_jobs import safe_link, portal_label
 
 from sqlalchemy import select
 from .models import Job
@@ -32,6 +35,86 @@ def parse_alert(raw):
                     description=content.strip()[:150000],
                     details={"alert_message_hash": hashlib.sha256(key.encode()).hexdigest(),
                              "description_is_excerpt": True, "alert_review_required": True})
+
+
+class AlertLinks(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.active = None
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.active = [dict(attrs).get("href"), []]
+
+    def handle_data(self, data):
+        if self.active:
+            self.active[1].append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.active:
+            self.links.append((self.active[0], " ".join(" ".join(self.active[1]).split())))
+            self.active = None
+
+
+def portal_posting(raw):
+    url = safe_link(raw)
+    if not url:
+        return None
+    p = urlsplit(url)
+    portal = portal_label(url, "")
+    query = parse_qs(p.query)
+    path = p.path.rstrip("/")
+    if portal == "LinkedIn" and re.fullmatch(r"/(?:comm/)?jobs/view/(?:[a-zA-Z0-9_-]+-)?[0-9]+", path):
+        path = "/jobs/view/" + path.split("/")[-1].split("-")[-1]
+        return portal, "https://www.linkedin.com" + path
+    if portal == "Indeed" and path in {"/viewjob", "/rc/clk", "/pagead/clk"}:
+        jk = query.get("jk", [""])[0]
+        if re.fullmatch(r"[A-Za-z0-9]{8,64}", jk):
+            return portal, p._replace(path="/viewjob", query=urlencode({"jk":jk})).geturl()
+    if portal == "Naukri" and (path.startswith("/job-listings-") or path.startswith("/job-listings/")):
+        return portal, p._replace(query="").geturl()
+    if portal == "Foundit" and path.startswith("/job/"):
+        return portal, p._replace(query="").geturl()
+    if portal == "Wellfound" and path.startswith("/jobs/"):
+        return portal, p._replace(query="").geturl()
+    return None
+
+
+def parse_portal_alerts(raw):
+    """Extract individual job links from authorized alert emails, not generic click trackers."""
+    if len(raw) > MAX_BYTES:
+        return []
+    message = BytesParser(policy=policy.default).parsebytes(raw)
+    html = message.get_body(preferencelist=("html",))
+    if not html or html.get_content_type() != "text/html":
+        return []
+    content = html.get_content()
+    if not isinstance(content, str):
+        return []
+    parser = AlertLinks()
+    parser.feed(content)
+    message_key = str(message.get("Message-ID","")).strip().casefold() or hashlib.sha256(raw).hexdigest()
+    result, seen = [], set()
+    for link, title in parser.links[:200]:
+        posting = portal_posting(link)
+        if not posting or not 4 <= len(title) <= 300:
+            continue
+        # Generic buttons do not provide a trustworthy role title.
+        if re.fullmatch(r"(?:view|see|apply|open|read|find|check)(?:\s+(?:job|jobs|now|details|more|posting|position|listing|all|here|this|today))*[.!]?", title, re.I):
+            continue
+        portal, url = posting
+        if url in seen:
+            continue
+        seen.add(url)
+        result.append(JobInput(title=title, company="Unspecified employer",
+            description="Job alert listing: " + title + ". Full employer and requirements must be checked at the original posting.",
+            url=url, details={"portal_source":portal, "attribution":portal, "discovery_method":"email_alert",
+            "description_is_excerpt":True,"alert_review_required":True,
+            "alert_message_hash":hashlib.sha256((message_key+"|"+url).encode()).hexdigest()}))
+        if len(result) >= 30:
+            break
+    return result
 
 
 def sync_alert_mail(db, user_id):
@@ -66,14 +149,17 @@ def sync_alert_mail(db, user_id):
                 raw = next((part[1] for part in response if isinstance(part, tuple)
                             and isinstance(part[1], bytes)), b"")
                 try:
-                    job = parse_alert(raw)
+                    jobs = parse_portal_alerts(raw)
                 except (ValueError, TypeError, LookupError):
                     continue
-                if not job or job.details["alert_message_hash"] in seen:
-                    continue
-                import_job(db, user_id, job, source="email")
-                seen.add(job.details["alert_message_hash"])
-                count += 1
+                for job in jobs:
+                    if job.details["alert_message_hash"] in seen:
+                        continue
+                    existing = db.scalar(select(Job.id).where(Job.user_id == user_id, Job.url == job.url).limit(1))
+                    if existing is None:
+                        import_job(db, user_id, job, source="email")
+                        count += 1
+                    seen.add(job.details["alert_message_hash"])
     except (imaplib.IMAP4.error, OSError, ssl.SSLError):
         raise ValueError("Job alert mailbox unavailable; check the configured account and folder") from None
     return count
