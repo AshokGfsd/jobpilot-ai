@@ -39,12 +39,35 @@ def _secret():
     return key
 
 
+def _origin_tuple(value):
+    if not value or any(c.isspace() for c in value):
+        return None
+    try:
+        parsed = urlsplit(value)
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None
+                or parsed.path or parsed.query or parsed.fragment):
+            return None
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        return parsed.scheme, parsed.hostname.lower(), port
+    except ValueError:
+        return None
+
+
 def _same_origin(request):
     origin = request.headers.get("origin")
-    if origin and urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower():
-        raise HTTPException(403, "Origin does not match this service")
     if request.headers.get("sec-fetch-site") == "cross-site":
         raise HTTPException(403, "Cross-site request refused")
+    configured = os.getenv("JOBPILOT_PUBLIC_ORIGIN", "").strip()
+    if configured:
+        expected = _origin_tuple(configured)
+        if expected is None:
+            raise HTTPException(503, "Configure JOBPILOT_PUBLIC_ORIGIN as an exact HTTP(S) origin")
+        if origin is not None and _origin_tuple(origin) != expected:
+            raise HTTPException(403, "Origin does not match this service")
+    elif origin is not None:
+        if _origin_tuple(origin) is None or urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower():
+            raise HTTPException(403, "Origin does not match this service")
 
 
 def current_user(request: Request, db: Session = Depends(get_db)):

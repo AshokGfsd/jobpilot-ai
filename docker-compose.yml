@@ -108,6 +108,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Generate .env first}
       JOBPILOT_PASSWORD: ${JOBPILOT_PASSWORD:?Generate .env first}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      JOBPILOT_PUBLIC_ORIGIN: ${JOBPILOT_PUBLIC_ORIGIN:-}
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck:
