@@ -462,10 +462,10 @@ def advance(uid, submission_adapter=None):
                         try:
                             with db.begin_nested():
                                 count += process_one(db, uid, action, key, cfg)
-                        except ValueError:
+                        except ValueError as exc:
                             discovery_failed = True
                             db.execute(update(Provider).where(Provider.user_id == uid, Provider.name == key)
-                                       .values(error="Sync failed. Check the board identifier and provider availability."))
+                                       .values(error=str(exc)[:200]))
                     else:
                         count += process_one(db, uid, action, key, cfg)
                     run.updated_at = utcnow()

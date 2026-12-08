@@ -8,16 +8,36 @@ import {templates,templateLabel} from "./career";
 import {Head,Empty,Facts,Field,Load,useData,useAction} from "./shared";
 import {Button} from "./ui/button";
 
-interface Provider {name:string;board:string|null;capability:string;supports_feed:boolean;error?:string;last_sync?:string;kind?:string;documentation?:string;mcp_status?:string}
+interface Provider {name:string;board:string|null;capability:string;supports_feed:boolean;error?:string;last_sync?:string;kind?:string;documentation?:string;mcp_status?:string;connection_state?:string}
 
 export function Providers(){
-  const res=useData<Provider[]>("/providers");return <><Head title="Job providers" subtitle="Manage authorized discovery feeds. Submission is manual unless an employer-authorized gateway is configured and permitted for the exact posting."/><Load resource={res}>{items=>items.length?<div className="provider-grid">{items.map(p=><ProviderCard key={p.name} p={p} reload={res.reload}/>)}</div>:<Empty title="No job providers available" href="/jobs/import" action="Import a job">Import a job posting directly while provider feeds are unavailable.</Empty>}</Load></>;
+  const res=useData<Provider[]>("/providers");return <><Head title="Job source connections" subtitle="Connect official public MCP sources in one click. Search-only access; no account passwords are collected. Other sources require their documented authorization."/><Load resource={res}>{items=>items.length?<div className="provider-grid">{items.map(p=><ProviderCard key={p.name} p={p} reload={res.reload}/>)}</div>:<Empty title="No job providers available" href="/jobs/import" action="Import a job">Import a job posting directly while provider feeds are unavailable.</Empty>}</Load></>;
 }
 
 function ProviderCard({p,reload}:{p:Provider,reload:()=>void}){
   const act=useAction(),[board,setBoard]=useState(p.board||"");
   useEffect(()=>{setBoard(p.board||"");},[p.board]);
+  if(p.kind)return <McpSourceCard p={p} reload={reload}/>;
   return <article className="panel"><div className="panel-title"><h2>{p.name}</h2><span className="mini-dot" data-on={Boolean(p.board)} role="img" aria-label={p.board?"Configured":"Not configured"}/></div><p className="pill">{p.capability}</p>{p.kind&&<><p className="muted">{p.kind==="public"?"Official public MCP":p.kind==="restricted"?"Official restricted MCP":p.kind==="key"?"Official key-based MCP":"Community MCP"} · {p.mcp_status}</p>{p.documentation&&<a href={p.documentation} target="_blank" rel="noreferrer">Connector documentation</a>}</>}{p.supports_feed?<><form onSubmit={e=>{e.preventDefault();void act.run(async()=>{await api("/providers/"+p.name,"PUT",{board});reload();},"Provider board saved.");}}><Field label={(p.kind||["Jooble","Google Jobs"].includes(p.name))?"Automatic search: profile":p.name==="Remotive"?"Category: software-dev":p.name==="Adzuna"?"Country code: in, gb, us":"Public board identifiers (comma-separated)"}><input required maxLength={120} value={board} onChange={e=>setBoard(e.target.value)}/></Field><div className="toolbar"><Button variant="outline" disabled={act.busy||board===(p.board||"")}>Save board</Button><Button type="button" variant="outline" disabled={!p.board||act.busy} onClick={()=>void act.run(async()=>{try{await api("/providers/"+p.name+"/sync","POST");}finally{reload();}},"Provider synced.")}><RefreshCw size={14}/>Sync</Button></div></form><small>Last sync {date(p.last_sync)}</small>{p.error&&<p className="feedback error">{p.error}</p>}</>:<Link className="text-link" href="/jobs/import">Import a posting</Link>}{act.feedback}</article>;
+}
+
+function McpSourceCard({p,reload}:{p:Provider;reload:()=>void}){
+  const act=useAction();
+  const connected=Boolean(p.board);
+  const path="/providers/"+encodeURIComponent(p.name);
+  const state=p.connection_state==="connected"?"Connected":p.connection_state==="awaiting_sync"?"Awaiting first sync":p.connection_state==="error"?"Needs attention":p.connection_state==="blocked"?"Authorization required":"Not connected";
+  const action=(op:string)=>void act.run(async()=>{await api(path+"/"+op,"POST");reload();},op==="disconnect"?"Disconnected. Saved jobs retained.":"Discovery queued. Check last sync for live verification.");
+  return <article className="panel"><div className="panel-title"><h2>{p.name}</h2><span className="pill">{state}</span></div>
+    <p>{p.kind==="public"?"Official MCP · No login required":p.kind==="restricted"?"Official MCP · Supported client only":p.kind==="key"?"Official MCP · API-key authorization":"Community MCP · Authorized hosting required"}</p>
+    <p className="muted">{p.mcp_status}</p>
+    <div className="toolbar">
+      {p.supports_feed&&!connected&&<Button disabled={act.busy} onClick={()=>action("connect")}>Connect & start discovery</Button>}
+      {p.supports_feed&&connected&&<Button disabled={act.busy} onClick={()=>action("connect")}><RefreshCw size={14}/>Queue discovery</Button>}
+      {connected&&<Button variant="outline" disabled={act.busy} onClick={()=>action("disconnect")}>Disconnect</Button>}
+      {p.documentation&&<a className="text-link" href={p.documentation} target="_blank" rel="noreferrer">Authorization guide</a>}
+    </div>
+    <small>Last successful sync: {date(p.last_sync)}</small>{p.error&&<p className="feedback error">{p.error}</p>}{act.feedback}
+  </article>;
 }
 
 type Run={id:number;action:string;status:string;result:string;created_at:string};

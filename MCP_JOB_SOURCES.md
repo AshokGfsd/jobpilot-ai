@@ -13,3 +13,7 @@ Schema-only probe (run privately; no applications or job searches):
 Public endpoints are enabled by default; set SOURCE_MCP_ENABLED=0 in .env to disable. TheirStack key mode requires THEIRSTACK_MCP_ENABLED=1 and THEIRSTACK_API_KEY. Community mode requires SOURCE_MCP_ENABLED=1, SOURCE_MCP_URL, SOURCE_MCP_TOKEN and SOURCE_MCP_PERMISSION_REF in private .env. Do not paste secrets into chat or commit them. Rerun setup.sh after configuration.
 
 Official references: https://docs.indeed.com/mcp , https://mcp.youth4work.com/docs , https://himalayas.app/docs/remote-jobs-mcp , https://jobicy.com/agents , https://www.dice.com/mcp-server , https://headcountlabs.com/docs/mcp-tools/ , https://theirstack.com/en/docs/cli . Workable's candidate MCP is separate from its recruiter MCP.
+
+## Connection hub
+
+Open Job source connections. Public MCP cards use Connect & start discovery (no login, no board slug). The existing schedule is preserved unless explicitly starting from stopped; a paused or emergency-stopped schedule is not restarted. Disconnect prevents future scheduled fetches and preserves saved jobs. Last successful sync is the evidence of a working connection; queued is not connected. For TheirStack, the documented API key alternative is currently implemented, not browser OAuth. Community hosting and permissions still require one-time administrator configuration. No credential entry is requested through chat.

@@ -216,7 +216,9 @@ def sync(db, user_id, name):
     from .models import Job
     lock_user(db, user_id)
     provider = db.scalar(select(Provider).where(Provider.user_id == user_id, Provider.name == name))
-    if provider is None or provider.board == "disconnected" or not enabled(name):
+    if provider is not None and provider.board == "disconnected":
+        return 0
+    if provider is None or not enabled(name):
         raise ValueError("Configure a supported job board first")
     if name in {"Remotive", "Adzuna", *ONLINE} and provider.last_sync:
         last = provider.last_sync.replace(tzinfo=timezone.utc) if provider.last_sync.tzinfo is None else provider.last_sync
@@ -275,11 +277,64 @@ def sync(db, user_id, name):
 @router.get("/providers")
 def providers(user=Depends(current_user), db=Depends(get_db)):
     rows = {p.name: p for p in db.scalars(select(Provider).where(Provider.user_id == user.id))}
-    return [{"name": name, **(mcp_status(name) if name in SOURCES else {}), "capability": (("Authorized discovery only" if name in rows else
+    return [{"name": name, **(mcp_status(name) if name in SOURCES else {}),
+            "connection_state": ("blocked" if not enabled(name) else "disconnected" if name not in rows or rows[name].board == "disconnected" else "error" if rows[name].error else "connected" if rows[name].last_sync else "awaiting_sync"), "capability": (("Authorized discovery only" if name in rows else
             "Not configured") if enabled(name) else ("Manual application only" if name in {"LinkedIn","Indeed","Naukri","Foundit"} else "Administrator opt-in required")) if name in FEEDS else "Manual application only",
             "supports_feed": enabled(name), "board": rows[name].board if name in rows and rows[name].board != "disconnected" else None,
             "last_sync": rows[name].last_sync if name in rows else None,
             "error": rows[name].error if name in rows else None} for name in (*FEEDS, *MANUAL)]
+
+
+@router.post("/providers/{name}/connect")
+def connect_source(name: str, user=Depends(current_user), db=Depends(get_db)):
+    from .automation import ensure_rule, Rules, queue
+    if name not in SOURCES:
+        raise HTTPException(404, "Unknown MCP source")
+    if not enabled(name):
+        raise HTTPException(409, mcp_status(name)["mcp_status"])
+    rule = ensure_rule(db, user.id)
+    if rule.state in ("paused", "emergency-stop"):
+        raise HTTPException(409, "Resume automation explicitly before connecting a source")
+    row = db.scalar(select(Provider).where(Provider.user_id == user.id, Provider.name == name))
+    if row is None:
+        row = Provider(user_id=user.id, name=name, board="profile")
+        db.add(row)
+    elif row.board == "disconnected":
+        row.board = "profile"
+        row.error = None
+    cfg = Rules(**rule.rules)
+    cfg.providers = list(dict.fromkeys([*cfg.providers, name]))
+    if rule.state == "stopped":
+        cfg.actions = ["discovery"]
+        cfg.mode = "approval"
+        rule.state = "running"
+        rule.next_run = utcnow() + timedelta(hours=cfg.interval_hours)
+    elif "discovery" not in cfg.actions:
+        cfg.actions = [*cfg.actions, "discovery"]
+    rule.rules = cfg.model_dump()
+    run = queue(db, user.id, "discovery")
+    db.commit()
+    return {"state":"awaiting_sync" if not row.last_sync else "configured", "run_id":run.id}
+
+
+@router.post("/providers/{name}/disconnect")
+def disconnect_source(name: str, user=Depends(current_user), db=Depends(get_db)):
+    from .automation import ensure_rule, Rules
+    if name not in SOURCES:
+        raise HTTPException(404, "Unknown MCP source")
+    rule = ensure_rule(db, user.id)
+    row = db.scalar(select(Provider).where(Provider.user_id == user.id, Provider.name == name))
+    if row is None:
+        row = Provider(user_id=user.id, name=name, board="disconnected")
+        db.add(row)
+    else:
+        row.board = "disconnected"
+        row.error = None
+    cfg = Rules(**rule.rules)
+    cfg.providers = [n for n in cfg.providers if n != name]
+    rule.rules = cfg.model_dump()
+    db.commit()
+    return {"state":"disconnected", "saved_jobs_retained":True}
 
 
 @router.put("/providers/{name}")

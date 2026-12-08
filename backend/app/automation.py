@@ -36,7 +36,7 @@ class Rules(BaseModel):
     @field_validator("providers")
     @classmethod
     def allowed_providers(cls, value):
-        if any(name not in FEEDS or (name == "LinkedIn" and not enabled(name)) for name in value):
+        if any(name not in FEEDS for name in value):
             raise ValueError("Only configured discovery feeds can be scheduled")
         return list(dict.fromkeys(value))
 
@@ -152,6 +152,9 @@ def status(user=Depends(current_user), db=Depends(get_db)):
 
 @router.put("/automation/rules")
 def update_rules(body: Rules, user=Depends(current_user), db=Depends(get_db)):
+    from .external_mcp import SOURCES
+    if any(name in SOURCES and not enabled(name) for name in body.providers):
+        raise HTTPException(422, "Selected MCP source requires authorization")
     rule = ensure_rule(db, user.id)
     rule.rules = body.model_dump()
     db.commit()
