@@ -10,14 +10,14 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.datastructures import Headers
 
-from . import application_api, auth, automation, career_api, memory, providers, oauth_mcp
+from . import application_api, auth, automation, career_api, memory, providers, oauth_mcp, browser_bridge
 from .db import SessionLocal
 from .model_client import IntelligenceUnavailable
 
 
 app = FastAPI(title="JobPilot AI", version="1.0.0", docs_url="/api/docs", openapi_url="/api/openapi.json",
               redoc_url=None)
-for router in (auth.router, career_api.router, application_api.router, providers.router, memory.router, automation.router, oauth_mcp.router):
+for router in (auth.router, career_api.router, application_api.router, providers.router, memory.router, automation.router, oauth_mcp.router, browser_bridge.router):
     app.include_router(router, prefix="/api")
 
 

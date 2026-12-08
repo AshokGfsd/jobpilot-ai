@@ -7,13 +7,14 @@ import {pretty,date,type ModelsInfo,type Values} from "@/lib/domain";
 import {templates,templateLabel} from "./career";
 import {Head,Empty,Facts,Field,Load,useData,useAction} from "./shared";
 import {Button} from "./ui/button";
+import {BrowserBridge} from "./browser-bridge";
 
 interface Provider {name:string;board:string|null;capability:string;supports_feed:boolean;error?:string;last_sync?:string;kind?:string;documentation?:string;mcp_status?:string;connection_state?:string;oauth_supported?:boolean;oauth_ready?:boolean;oauth_state?:string|null}
 
 export function Providers(){
   const res=useData<Provider[]>("/providers");const [notice,setNotice]=useState("");
   useEffect(()=>{const value=new URLSearchParams(window.location.search).get("oauth");if(value){setNotice(value==="connected"?"Account authorized. Discovery will verify job access.":value==="denied"?"Authorization cancelled.":"Authorization did not complete. Reconnect from the source card.");window.history.replaceState(null,"",window.location.pathname);}},[]);
-  return <><Head title="Job source connections" subtitle="Connect official public MCP sources in one click. Search-only access; no account passwords are collected. Other sources require their documented authorization."/><div className="toolbar"><Button variant="outline" onClick={res.reload}><RefreshCw size={15}/>Refresh connections</Button></div>{notice&&<p role="status" className="feedback">{notice}</p>}<Load resource={res}>{items=>items.length?<div className="provider-grid">{items.map(p=><ProviderCard key={p.name} p={p} reload={res.reload}/>)}</div>:<Empty title="No job providers available" href="/jobs/import" action="Import a job">Import a job posting directly while provider feeds are unavailable.</Empty>}</Load></>;
+  return <><Head title="Job source connections" subtitle="Connect official public MCP sources in one click. Search-only access; no account passwords are collected. Other sources require their documented authorization."/><div className="toolbar"><Button variant="outline" onClick={res.reload}><RefreshCw size={15}/>Refresh connections</Button></div>{notice&&<p role="status" className="feedback">{notice}</p>}<BrowserBridge/><Load resource={res}>{items=>items.length?<div className="provider-grid">{items.map(p=><ProviderCard key={p.name} p={p} reload={res.reload}/>)}</div>:<Empty title="No job providers available" href="/jobs/import" action="Import a job">Import a job posting directly while provider feeds are unavailable.</Empty>}</Load></>;
 }
 
 function ProviderCard({p,reload}:{p:Provider,reload:()=>void}){
