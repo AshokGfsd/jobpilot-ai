@@ -15,8 +15,8 @@ from .auth import current_user
 from .db import get_db
 from .operations import Provider, utcnow
 from .online_jobs import ONLINE, available, fetch_online, search_terms, refresh_jobicy_status
-from .external_mcp import SOURCES, status as mcp_status, search_mcp
-from .oauth_mcp import OAUTH, account_state, has_account, account_connection, forget_account, ready as oauth_ready
+from .external_mcp import SOURCES, status as mcp_status, search_mcp, AuthorizationRejected
+from .oauth_mcp import OAUTH, account_state, has_account, account_connection, forget_account, expire_account, ready as oauth_ready
 
 router = APIRouter()
 FEEDS = {
@@ -238,7 +238,12 @@ def sync(db, user_id, name):
             try:
                 if name in SOURCES:
                     authorized = account_connection(user_id,name) if name in OAUTH else None
-                    postings = search_mcp(name, search, authorized=authorized)
+                    try:
+                        postings = search_mcp(name, search, authorized=authorized)
+                    except AuthorizationRejected:
+                        if authorized:
+                            expire_account(user_id,name,authorized[1]["Authorization"])
+                        raise ValueError("Provider rejected the connection; sign in again") from None
                 elif os.getenv("MCP_URL"):
                     from .mcp_client import discover
                     postings = discover(name, board, search) if search else discover(name, board)
@@ -321,6 +326,22 @@ def connect_source(name: str, user=Depends(current_user), db=Depends(get_db)):
     run = queue(db, user.id, "discovery")
     db.commit()
     return {"state":"awaiting_sync" if not row.last_sync else "configured", "run_id":run.id}
+
+
+@router.post("/providers/{name}/connect-public")
+def connect_public(name: str, user=Depends(current_user), db=Depends(get_db)):
+    from .automation import ensure_rule
+    if name not in OAUTH or SOURCES[name][1] != "public" or not enabled(name):
+        raise HTTPException(409,"Public connection unavailable")
+    rule=ensure_rule(db,user.id)
+    if rule.state in ("paused","emergency-stop"):
+        raise HTTPException(409,"Resume automation explicitly before connecting a source")
+    forget_account(db,user.id,name)
+    db.flush()
+    row=db.scalar(select(Provider).where(Provider.user_id==user.id,Provider.name==name))
+    if row:
+        row.last_sync=None
+    return connect_source(name,user,db)
 
 
 @router.post("/providers/{name}/disconnect")

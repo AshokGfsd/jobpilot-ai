@@ -34,13 +34,14 @@ function McpSourceCard({p,reload}:{p:Provider;reload:()=>void}){
   return <article className="panel"><div className="panel-title"><h2>{p.name}</h2><span className="pill">{state}</span></div>
     <p>{p.kind==="public"?"Official MCP · No login required":p.kind==="restricted"?"Official MCP · Supported client only":p.kind==="key"?"Official MCP · API-key authorization":"Community MCP · Authorized hosting required"}</p>
     <p className="muted">{signedIn?"Account authorized · Search access verified on synchronization":p.mcp_status}</p>
-    {p.oauth_supported&&<p className="muted">{signedIn?"Signed in":p.oauth_state==="pending"?"Login pending":p.oauth_state==="expired"||p.oauth_state==="error"?"Reconnect account":"Account login available"}{p.name==="TheirStack"||p.name==="Headcount Labs"?" · Authenticated searches may use your account credits.":""}</p>}
+    {p.oauth_supported&&<p className="muted">{signedIn?"Signed in":p.oauth_state==="pending"||p.oauth_state==="exchanging"?"Login pending":p.oauth_state==="expired"||p.oauth_state==="error"?"Reconnect account":"Account login available"}{p.name==="TheirStack"||p.name==="Headcount Labs"?" · Authenticated searches may use your account credits.":""}</p>}
     <div className="toolbar">
-      {p.oauth_supported&&!signedIn&&<Button disabled={act.busy||!p.oauth_ready} onClick={login}>{p.oauth_state==="expired"||p.oauth_state==="error"?"Reconnect account":"Sign in & authorize"}</Button>}
+      {p.oauth_supported&&(!signedIn||p.connection_state==="error")&&<Button disabled={act.busy||!p.oauth_ready} onClick={login}>{signedIn||p.oauth_state==="expired"||p.oauth_state==="error"?"Reconnect account":"Sign in & authorize"}</Button>}
       {p.oauth_supported&&!p.oauth_ready&&<p className="muted">Configure the trusted HTTPS workspace URL to enable browser login.</p>}
-      {p.supports_feed&&!connected&&<Button disabled={act.busy} onClick={()=>action("connect")}>{p.oauth_supported?"Connect without login":"Connect & start discovery"}</Button>}
+      {p.supports_feed&&!connected&&!p.oauth_supported&&<Button disabled={act.busy} onClick={()=>action("connect")}>Connect & start discovery</Button>}
+      {p.oauth_supported&&p.kind==="public"&&p.supports_feed&&(!connected||(!signedIn&&p.oauth_state!=="not_connected"))&&<Button variant="outline" disabled={act.busy} onClick={()=>action("connect-public")}>Connect without login</Button>}
       {p.supports_feed&&connected&&<Button disabled={act.busy} onClick={()=>action("connect")}><RefreshCw size={14}/>Queue discovery</Button>}
-      {(connected||signedIn||p.oauth_state==="pending"||p.oauth_state==="error"||p.oauth_state==="expired")&&<Button variant="outline" disabled={act.busy} onClick={()=>action("disconnect")}>Disconnect</Button>}
+      {(connected||signedIn||p.oauth_state==="pending"||p.oauth_state==="exchanging"||p.oauth_state==="error"||p.oauth_state==="expired")&&<Button variant="outline" disabled={act.busy} onClick={()=>action("disconnect")}>Disconnect</Button>}
       {p.documentation&&<a className="text-link" href={p.documentation} target="_blank" rel="noreferrer">Authorization guide</a>}
     </div>
     <small>Last successful sync: {date(p.last_sync)}</small>{p.error&&<p className="feedback error">{p.error}</p>}{act.feedback}

@@ -240,9 +240,25 @@ def normalize_row(name,row):
             "url":url,"details":details}
 
 
+class AuthorizationRejected(ValueError):
+    pass
+
+
+def rejected(exc):
+    import httpx
+    if isinstance(exc,httpx.HTTPStatusError) and exc.response.status_code in (401,403):
+        return True
+    return any(rejected(child) for child in getattr(exc,"exceptions",()))
+
+
+def private_http_client(headers=None,timeout=None,auth=None):
+    import httpx
+    return httpx.AsyncClient(headers=headers,timeout=timeout,auth=auth,follow_redirects=False,trust_env=False)
+
+
 async def _run(name,search,probe=False,authorized=None):
     endpoint,headers = authorized or connection(name)
-    async with streamablehttp_client(endpoint,headers=headers,timeout=15) as (reader,writer,_):
+    async with streamablehttp_client(endpoint,headers=headers,timeout=15,httpx_client_factory=private_http_client) as (reader,writer,_):
         async with ClientSession(reader,writer) as session:
             await session.initialize()
             listing = await session.list_tools()
@@ -271,5 +287,7 @@ def search_mcp(name,search=None,probe=False,authorized=None):
         return asyncio.run(asyncio.wait_for(_run(name,terms,probe,authorized),timeout=40))
     except ValueError:
         raise
-    except Exception:
+    except Exception as exc:
+        if rejected(exc):
+            raise AuthorizationRejected("Provider denied authorization") from None
         raise ValueError("MCP connection or search unavailable; check source authorization and schema") from None

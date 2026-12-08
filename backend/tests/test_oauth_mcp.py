@@ -2,6 +2,7 @@ import json
 from urllib.parse import parse_qs,urlsplit
 import httpx
 import pytest
+from test_models_providers_mcp import env
 from app import oauth_mcp as oauth
 
 
@@ -52,3 +53,34 @@ def test_reject_untrusted_urls_and_invalid_tokens():
     old={"refresh_token":"previous"}
     assert oauth.token_result({"access_token":"synthetic","token_type":"Bearer","expires_in":3600},old)["refresh_token"]=="previous"
     assert oauth.token_result({"access_token":"synthetic","token_type":"Bearer","refresh_token":"rotated"})["refresh_token"]=="rotated"
+
+
+def test_browser_callback_and_single_use(env,monkeypatch):
+    from sqlalchemy import select
+    from app.operations import OAuthConnection
+    from test_models_providers_mcp import login
+    client,sessions,password=env
+    login(client,password)
+    monkeypatch.setenv("JOBPILOT_PUBLIC_ORIGIN","https://testserver")
+    monkeypatch.setattr(oauth,"begin_authorization",lambda name,client: (
+        "https://api.headcountlabs.com/oauth/authorize","a"*32,{"resource":"https://api.headcountlabs.com/mcp",
+        "issuer":"https://api.headcountlabs.com","client_id":"synthetic","token_endpoint":"https://api.headcountlabs.com/api/oauth/token",
+        "scope":"jobs:read","redirect_uri":"https://testserver/api/oauth/callback/Headcount%20Labs","verifier":"synthetic-verifier"}))
+    monkeypatch.setattr(oauth,"read_json",lambda *args,**kwargs: {"access_token":"synthetic-access","refresh_token":"synthetic-refresh","token_type":"Bearer","expires_in":3600})
+    assert client.post("/api/oauth/Headcount%20Labs/start").status_code==200
+    path="/api/oauth/callback/Headcount%20Labs?state="+("a"*32)+"&code=synthetic"
+    bad=client.get(path.replace("a"*32,"b"*32),follow_redirects=False)
+    assert bad.status_code==400
+    good=client.get(path,follow_redirects=False)
+    assert good.status_code==303,good.text
+    assert good.headers["location"]=="/providers?oauth=connected"
+    assert client.get(path,follow_redirects=False).status_code==400
+    with sessions() as db:
+        row=db.scalar(select(OAuthConnection))
+        assert row.status=="authorized"
+        assert row.state_hash is None
+        assert "synthetic-access" not in row.encrypted_data
+    assert "Headcount Labs" in client.get("/api/automation").json()["rules"]["providers"]
+    assert client.post("/api/providers/Headcount%20Labs/disconnect").status_code==200
+    with sessions() as db:
+        assert db.scalar(select(OAuthConnection)) is None

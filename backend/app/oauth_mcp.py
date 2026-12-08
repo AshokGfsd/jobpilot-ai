@@ -212,7 +212,7 @@ def token_result(payload, previous=None):
 
 def oauth_row(db,uid,name,lock=False):
     stmt = select(OAuthConnection).where(OAuthConnection.user_id==uid,OAuthConnection.provider==name)
-    return db.scalar(stmt.with_for_update() if lock else stmt)
+    return db.scalar(stmt.with_for_update().execution_options(populate_existing=True) if lock else stmt)
 
 
 def account_state(db,uid,name):
@@ -221,7 +221,7 @@ def account_state(db,uid,name):
     row = oauth_row(db,uid,name)
     if row is None:
         return "not_connected"
-    if row.status=="pending" and (row.expires_at is None or row.expires_at.replace(tzinfo=timezone.utc)<=utcnow()):
+    if row.status in {"pending","exchanging"} and (row.expires_at is None or row.expires_at.replace(tzinfo=timezone.utc)<=utcnow()):
         return "expired"
     return row.status
 
@@ -264,7 +264,7 @@ def start(name:str,response:Response,user=Depends(current_user),db=Depends(get_d
     if row is None:
         row = OAuthConnection(user_id=user.id,provider=name)
         db.add(row)
-    # Retain existing tokens while a reconnect is pending; they are not used until authorization succeeds.
+    # A new authorization replaces the previous local grant; no silent fallback.
     data.update(browser_hash=digest(browser),session_version=user.session_version)
     row.status,row.encrypted_data,row.state_hash,row.expires_at = "pending",seal(data,user.id,name),digest(state),utcnow()+timedelta(seconds=PENDING_TTL)
     db.commit()
@@ -304,7 +304,8 @@ def callback(name:str,request:Request,state:str="",code:str="",error:str="",db=D
         raise HTTPException(400,"Authorization did not originate in this browser session")
     # Consume state before remote token exchange, preserving one-time use on failure.
     uid = user.id
-    row.state_hash,row.expires_at,row.status,row.encrypted_data = None,None,"exchanging",""
+    exchange_id=secrets.token_urlsafe(32)
+    row.state_hash,row.expires_at,row.status,row.encrypted_data = None,utcnow()+timedelta(seconds=120),"exchanging",seal({"exchange_id":exchange_id},uid,name)
     db.commit()
     if error or not code:
         outcome = "denied"
@@ -320,12 +321,19 @@ def callback(name:str,request:Request,state:str="",code:str="",error:str="",db=D
         except (httpx.HTTPError,ValueError,TypeError,KeyError):
             outcome,tokens = "failed",None
     # Do not resurrect a disconnected/newer flow or a session logged out during exchange.
-    user = db.scalar(select(User).where(User.id==uid).with_for_update())
+    db.expire_all()
+    user = db.scalar(select(User).where(User.id==uid).with_for_update().execution_options(populate_existing=True))
     row = oauth_row(db,uid,name,True)
     if not row or row.status!="exchanging" or not user or user.session_version!=data["session_version"]:
         return finish_response("cancelled",name)
+    try:
+        if unseal(row.encrypted_data,uid,name).get("exchange_id") != exchange_id:
+            return finish_response("cancelled",name)
+    except ValueError:
+        return finish_response("cancelled",name)
+    row.expires_at = None
     if tokens is None:
-        row.status="error"
+        row.status,row.encrypted_data="error",""
         db.commit()
         return finish_response(outcome,name)
     saved = {k:data[k] for k in ("resource","issuer","client_id","token_endpoint","scope")}
@@ -386,6 +394,19 @@ def account_connection(uid,name):
     if failure:
         raise ValueError(failure)
     return result
+
+
+def expire_account(uid,name,authorization):
+    """Only invalidate the exact token rejected by a resource server."""
+    with SessionLocal.begin() as db:
+        row=oauth_row(db,uid,name,True)
+        if row is not None and row.status=="authorized":
+            try:
+                data=unseal(row.encrypted_data,uid,name)
+                if hmac.compare_digest("Bearer "+data["access_token"],authorization):
+                    row.status,row.encrypted_data="expired",""
+            except (KeyError,ValueError):
+                row.status,row.encrypted_data="expired",""
 
 
 def forget_account(db,uid,name):
